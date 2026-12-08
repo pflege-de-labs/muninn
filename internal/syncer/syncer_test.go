@@ -14,6 +14,7 @@ import (
 	"filippo.io/age"
 	"github.com/pflege-de-labs/muninn/internal/memory"
 	"github.com/pflege-de-labs/muninn/internal/remote"
+	"github.com/pflege-de-labs/muninn/internal/remote/remotetest"
 	"github.com/pflege-de-labs/muninn/internal/store"
 )
 
@@ -635,5 +636,30 @@ func TestStaleMachineIDRefused(t *testing.T) {
 	}
 	if pending, _ := a.PendingOps(ctx, 0); len(pending) != 2 {
 		t.Fatalf("pending %d, want the 2 snapshot ops", len(pending))
+	}
+}
+
+func TestTwoMachinesSyncOverS3(t *testing.T) {
+	endpoint := remotetest.FakeS3(t, "b")
+	id := newIdentity(t)
+	a, sa := newMachine(t, t.TempDir(), id)
+	b, sb := newMachine(t, t.TempDir(), id)
+	for _, s := range []*Syncer{sa, sb} {
+		s.URL = "s3://b/mem"
+		var err error
+		if s.Remote, err = remote.Open(ctx, s.URL, remote.S3Config{Region: "us-east-1", Endpoint: endpoint, PathStyle: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	create(t, a, "one")
+	create(t, a, "two")
+	if r := sync(t, sa); r.Pushed != 2 {
+		t.Fatalf("A result %+v", r)
+	}
+	if r := sync(t, sb); r.Pulled != 2 {
+		t.Fatalf("B result %+v", r)
+	}
+	if !slices.Equal(state(t, a), state(t, b)) {
+		t.Fatalf("diverged:\n%v\n%v", state(t, a), state(t, b))
 	}
 }

@@ -14,12 +14,13 @@ import (
 
 func TestS3(t *testing.T) {
 	endpoint := os.Getenv("MUNIN_TEST_S3_ENDPOINT")
-	if endpoint == "" {
-		t.Skip("MUNIN_TEST_S3_ENDPOINT not set")
-	}
 	bucket := os.Getenv("MUNIN_TEST_S3_BUCKET")
 	if bucket == "" {
 		bucket = "muninn-test"
+	}
+	fake := endpoint == ""
+	if fake {
+		endpoint = remotetest.FakeS3(t, bucket)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
@@ -28,7 +29,7 @@ func TestS3(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := raw.client.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: &bucket}); err != nil {
+	if _, err := raw.client.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: &bucket}); err != nil && !fake {
 		var own *types.BucketAlreadyOwnedByYou
 		if !errors.As(err, &own) {
 			t.Fatal(err)
