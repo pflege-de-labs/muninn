@@ -326,33 +326,71 @@ func TestUndecryptableSegmentSkipsPush(t *testing.T) {
 	}
 }
 
-// Recovery from a wrong-key claim: a correct machine re-claims although foreign segments sort first.
-func TestClaimWithForeignSegmentPresent(t *testing.T) {
+// putForeign stores a segment under machine encrypted to id.
+func putForeign(t *testing.T, s *Syncer, machine string, id *age.X25519Identity) {
+	t.Helper()
+	o, _ := newMachine(t, t.TempDir(), id)
+	create(t, o, "foreign")
+	ops, _ := o.PendingOps(ctx, 0)
+	data, err := encodeSegment(ops, id.Recipient())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Remote.Put(ctx, SegmentKey(machine, 1, 1), data); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A wrong-key machine whose own old segment it can read must still not claim beside segments it cannot.
+func TestWrongKeyWithOwnSegmentRefused(t *testing.T) {
+	rd, idA, idB := t.TempDir(), newIdentity(t), newIdentity(t)
+	a, sa := newMachine(t, rd, idA)
+	b, sb := newMachine(t, rd, idB)
+	create(t, a, "one")
+	sync(t, sa)
+	putForeign(t, sb, b.MachineID(), idB)
+	recipient := filepath.Join(rd, "recipient")
+	if err := os.Remove(recipient); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sb.Sync(ctx); err == nil || !strings.Contains(err.Error(), "different age.key") || !strings.Contains(err.Error(), a.MachineID()) {
+		t.Fatalf("want wrong-key refusal naming %s, got %v", a.MachineID(), err)
+	}
+	if _, err := os.Stat(recipient); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("B claimed the remote: %v", err)
+	}
+	// A cannot tell B's leftover from a legitimate peer either; recovery removes that folder.
+	if _, err := sa.Sync(ctx); err == nil || !strings.Contains(err.Error(), "ops/"+b.MachineID()+"/") {
+		t.Fatalf("want A refused naming B's folder, got %v", err)
+	}
+}
+
+// Recovery from a wrong-key claim: the refusal names the foreign folder; once it is removed, a correct machine re-claims.
+func TestClaimRefusedUntilForeignSegmentsRemoved(t *testing.T) {
 	rd, idA := t.TempDir(), newIdentity(t)
 	a, sa := newMachine(t, rd, idA)
 	create(t, a, "one")
 	sync(t, sa)
-	other := newIdentity(t)
-	o, _ := newMachine(t, t.TempDir(), other)
-	create(t, o, "foreign")
-	ops, _ := o.PendingOps(ctx, 0)
-	data, err := encodeSegment(ops, other.Recipient())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := sa.Remote.Put(ctx, SegmentKey("00000000-foreign", 1, 1), data); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Remove(filepath.Join(rd, "recipient")); err != nil {
+	putForeign(t, sa, "00000000-foreign", newIdentity(t))
+	recipient := filepath.Join(rd, "recipient")
+	if err := os.Remove(recipient); err != nil {
 		t.Fatal(err)
 	}
 	create(t, a, "two")
-	_, err = sa.Sync(ctx)
-	if got, _ := sa.Remote.Get(ctx, "recipient"); strings.TrimSpace(string(got)) != idA.Recipient().String() {
-		t.Fatalf("A did not re-claim: %q, %v", got, err)
+	if _, err := sa.Sync(ctx); err == nil || !strings.Contains(err.Error(), "ops/00000000-foreign/") {
+		t.Fatalf("want refusal naming the foreign folder, got %v", err)
 	}
-	if err == nil || !strings.Contains(err.Error(), "not pushing") {
-		t.Fatalf("want push skipped while foreign segment remains, got %v", err)
+	if _, err := os.Stat(recipient); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("claimed beside foreign segments: %v", err)
+	}
+	if err := os.RemoveAll(filepath.Join(rd, "ops", "00000000-foreign")); err != nil {
+		t.Fatal(err)
+	}
+	if r := sync(t, sa); r.Pushed != 1 {
+		t.Fatalf("A result %+v", r)
+	}
+	if got, _ := os.ReadFile(recipient); strings.TrimSpace(string(got)) != idA.Recipient().String() {
+		t.Fatalf("A did not re-claim: %q", got)
 	}
 }
 

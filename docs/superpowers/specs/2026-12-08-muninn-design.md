@@ -148,8 +148,9 @@ Each machine writes only its own folder → no cross-machine write conflicts.
 **Recipient:** `<prefix>/recipient` holds the age public key in plaintext. At the start
 of every sync (after the lock) a machine writes it if missing (the first machine claims
 the remote); if it differs from its own key, sync fails without pulling or pushing.
-If it is missing but `ops/` has segments, the machine claims only if it decrypts one;
-otherwise sync fails without claiming, pulling or pushing. A segment that fails to
+If it is missing but `ops/` has segments, the machine claims only if no segment is
+encrypted to another key and at least one decrypts; otherwise sync fails without
+claiming, pulling or pushing. A segment that fails to
 decrypt during pull (wrong key) also skips the push.
 
 **Remote switch:** `meta.remote_url` records the configured remote; when it changes,

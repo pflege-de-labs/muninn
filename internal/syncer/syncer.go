@@ -101,15 +101,15 @@ func (s *Syncer) checkRecipient(ctx context.Context) error {
 	return nil
 }
 
-// checkReadable allows claiming only if the remote has no segments or this key decrypts one, since recipient may lag behind ops/.
+// checkReadable allows claiming only if no segment is encrypted to another key and, if any exist, one decrypts, since recipient may lag behind ops/.
 func (s *Syncer) checkReadable(ctx context.Context) error {
 	keys, err := s.Remote.List(ctx, "ops/")
 	if err != nil {
 		return fmt.Errorf("list remote: %w", err)
 	}
+	readable := false
 	var errs []error
-	foreign := ""
-	// Any readable segment proves the key: foreign or corrupt ones may sit beside it (e.g. left by a wrong key before recovery).
+	// Every segment, not one per machine: a machine whose key changed leaves a folder with mixed keys.
 	for _, k := range keys {
 		if _, _, _, ok := ParseSegmentKey(k); !ok {
 			continue
@@ -118,18 +118,16 @@ func (s *Syncer) checkReadable(ctx context.Context) error {
 		if err == nil {
 			_, err = decodeSegment(data, s.Identity)
 		}
-		if err == nil {
-			return nil
+		if _, ok := errors.AsType[*age.NoIdentityMatchError](err); ok {
+			return fmt.Errorf("%s (segment %s)", foreignKeyHint, k)
 		}
-		if _, ok := errors.AsType[*age.NoIdentityMatchError](err); ok && foreign == "" {
-			foreign = k
+		if err != nil {
+			errs = append(errs, fmt.Errorf("segment %s: %w", k, err))
+		} else {
+			readable = true
 		}
-		errs = append(errs, fmt.Errorf("segment %s: %w", k, err))
 	}
-	if foreign != "" {
-		return fmt.Errorf("%s (segment %s)", foreignKeyHint, foreign)
-	}
-	if len(errs) > 0 {
+	if !readable && len(errs) > 0 {
 		return fmt.Errorf("remote has no recipient and no readable segment: %w", errors.Join(errs...))
 	}
 	return nil

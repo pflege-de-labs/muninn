@@ -119,9 +119,10 @@ conflict copy and excluded from search.
   refuses to push ("machine id ... already used by other history"); run
   `muninn reidentify` on the copy, then restart its `muninn mcp` processes.
 - If a machine with the wrong `age.key` ever claimed the remote ("age.key does not
-  match this remote" on correct machines), delete `<remote>/recipient` and the wrong
-  machine's `<remote>/ops/<machine-id>/` (named in the sync error; its ops are unreadable
-  anyway), then run `muninn sync` on a machine with the correct key to re-claim it.
+  match this remote" on correct machines): delete `<remote>/recipient`, run
+  `muninn sync` on a machine with the correct key, delete the `<remote>/ops/<machine-id>/`
+  folder its error names (unreadable with the correct key anyway), and sync again to
+  re-claim the remote.
 
 ## Design
 
