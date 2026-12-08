@@ -88,6 +88,10 @@ func (s *Syncer) pullMachine(ctx context.Context, machine string, segs []segment
 		if sg.last <= applied {
 			continue
 		}
+		// Op seqs are gap-free, so a hole means a segment not yet visible (e.g. folder sync still copying).
+		if sg.first > applied+1 {
+			return fmt.Errorf("machine %s: waiting for ops %d-%d (segment missing; folder sync incomplete?)", machine, applied+1, sg.first-1)
+		}
 		ops, err := s.fetch(ctx, sg)
 		var r store.ApplyResult
 		if err == nil {

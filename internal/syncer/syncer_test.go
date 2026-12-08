@@ -259,6 +259,42 @@ func TestPullCorruptSegmentRetries(t *testing.T) {
 	}
 }
 
+func TestPullWaitsForMissingSegment(t *testing.T) {
+	rd, id := t.TempDir(), newIdentity(t)
+	a, sa := newMachine(t, rd, id)
+	b, sb := newMachine(t, rd, id)
+	sa.Batch = 2
+	for i := range 4 {
+		create(t, a, fmt.Sprint("m", i))
+	}
+	create(t, b, "mine")
+	sync(t, sa)
+	first := filepath.Join(rd, filepath.FromSlash(SegmentKey(a.MachineID(), 1, 2)))
+	hidden := filepath.Join(t.TempDir(), "seg")
+	if err := os.Rename(first, hidden); err != nil {
+		t.Fatal(err)
+	}
+	_, err := sb.Sync(ctx)
+	if err == nil || !strings.Contains(err.Error(), a.MachineID()) || !strings.Contains(err.Error(), "ops 1-2") {
+		t.Fatalf("want missing-ops error for %s, got %v", a.MachineID(), err)
+	}
+	if got := applied(t, b, a.MachineID()); got != 0 {
+		t.Fatalf("applied %d with segment 1-2 missing", got)
+	}
+	if pending, _ := b.PendingOps(ctx, 0); len(pending) != 0 {
+		t.Fatalf("B did not push: %d pending", len(pending))
+	}
+	if err := os.Rename(hidden, first); err != nil {
+		t.Fatal(err)
+	}
+	if r := sync(t, sb); r.Pulled != 4 {
+		t.Fatalf("result %+v", r)
+	}
+	if got := applied(t, b, a.MachineID()); got != 4 {
+		t.Fatalf("applied %d", got)
+	}
+}
+
 func TestSyncSkippedWhenLocked(t *testing.T) {
 	_, s := newMachine(t, t.TempDir(), newIdentity(t))
 	if err := os.MkdirAll(filepath.Dir(s.LockPath), 0o700); err != nil {
