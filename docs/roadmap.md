@@ -23,3 +23,9 @@ replay the full history.
 Record agent sessions locally (harness hooks) and distill lessons from them, filed as
 `status=candidate`, `source=distilled` memories for human review. Schema already
 reserves these values; search only returns `approved`.
+
+## Remote reset command
+
+Re-point a machine at a new or empty remote without stranding peers. Today, switching
+a machine that has already pushed to an empty remote makes other machines wait for the
+missing ops ("waiting for ops ..."); the workaround is copying the old segments over.
