@@ -1,0 +1,160 @@
+package mcpserver
+
+import (
+	"context"
+	"path/filepath"
+	"testing"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/pflege-de-labs/muninn/internal/memory"
+	"github.com/pflege-de-labs/muninn/internal/store"
+)
+
+var ctx = context.Background()
+
+func setup(t *testing.T, project string) (*mcp.ClientSession, *store.Store) {
+	t.Helper()
+	st, err := store.Open(filepath.Join(t.TempDir(), "m.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	ct, stp := mcp.NewInMemoryTransports()
+	if _, err := New(st, project, "test").Connect(ctx, stp, nil); err != nil {
+		t.Fatal(err)
+	}
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "c", Version: "1"}, nil).Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cs.Close() })
+	return cs, st
+}
+
+func call(t *testing.T, cs *mcp.ClientSession, name string, args any) (*mcp.CallToolResult, map[string]any) {
+	t.Helper()
+	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
+	if err != nil {
+		t.Fatalf("%s protocol error: %v", name, err)
+	}
+	out, _ := res.StructuredContent.(map[string]any)
+	return res, out
+}
+
+func save(t *testing.T, cs *mcp.ClientSession, extra map[string]any) string {
+	t.Helper()
+	args := map[string]any{"title": "podman gotcha", "body": "run podman machine start", "kind": "gotcha", "applicability": "macos"}
+	for k, v := range extra {
+		args[k] = v
+	}
+	res, out := call(t, cs, "memory_save", args)
+	if res.IsError {
+		t.Fatalf("save: %+v", res.Content)
+	}
+	return out["id"].(string)
+}
+
+func count(t *testing.T, cs *mcp.ClientSession) int {
+	_, out := call(t, cs, "memory_search", map[string]any{"query": "podman"})
+	return len(out["results"].([]any))
+}
+
+func TestToolsListed(t *testing.T) {
+	cs, _ := setup(t, "p")
+	r, err := cs.ListTools(ctx, nil)
+	if err != nil || len(r.Tools) != 5 {
+		t.Fatalf("%v %v", r, err)
+	}
+	want := map[string]bool{"memory_search": true, "memory_get": true, "memory_save": true, "memory_update": true, "memory_delete": true}
+	for _, tl := range r.Tools {
+		delete(want, tl.Name)
+	}
+	if len(want) != 0 {
+		t.Fatalf("missing %v", want)
+	}
+}
+
+func TestSaveSearchGet(t *testing.T) {
+	csP, st := setup(t, "p")
+	id := save(t, csP, nil)
+	if count(t, csP) != 1 {
+		t.Fatal("project p should find it")
+	}
+	m, _ := st.Get(ctx, id)
+	if m.Project != "p" || m.Source != memory.SourceAgent {
+		t.Fatalf("%+v", m)
+	}
+	_, out := call(t, csP, "memory_get", map[string]any{"id": id})
+	if out["title"] != "podman gotcha" || len(out["open_conflicts"].([]any)) != 0 {
+		t.Fatalf("%v", out)
+	}
+	if _, err := st.Create(ctx, store.NewMemory{Project: "q", Title: "podman q", Body: "b", Applicability: "a", Kind: memory.KindGotcha}); err != nil {
+		t.Fatal(err)
+	}
+	csG, _ := setup(t, "q")
+	if count(t, csG) != 0 {
+		t.Fatal("project q should not see p")
+	}
+	gid := save(t, csP, map[string]any{"global": true, "title": "global podman"})
+	if g, _ := st.Get(ctx, gid); g.Project != "" {
+		t.Fatalf("global saved in %q", g.Project)
+	}
+	if count(t, csP) != 2 {
+		t.Fatal("global missing from p")
+	}
+}
+
+func TestGlobalVisibleFromOtherProject(t *testing.T) {
+	cs, st := setup(t, "q")
+	if _, err := st.Create(ctx, store.NewMemory{Title: "podman g", Body: "b", Applicability: "a", Kind: memory.KindGotcha}); err != nil {
+		t.Fatal(err)
+	}
+	if count(t, cs) != 1 {
+		t.Fatal("global not found from q")
+	}
+}
+
+func TestSaveInvalidKind(t *testing.T) {
+	cs, _ := setup(t, "p")
+	res, _ := call(t, cs, "memory_save", map[string]any{"title": "t", "body": "b", "kind": "nope", "applicability": "a"})
+	if !res.IsError {
+		t.Fatal("want IsError")
+	}
+}
+
+func TestUpdatePatch(t *testing.T) {
+	cs, _ := setup(t, "p")
+	id := save(t, cs, nil)
+	if res, _ := call(t, cs, "memory_update", map[string]any{"id": id, "title": "new"}); res.IsError {
+		t.Fatal("update failed")
+	}
+	_, out := call(t, cs, "memory_get", map[string]any{"id": id})
+	if out["title"] != "new" || out["body"] != "run podman machine start" {
+		t.Fatalf("%v", out)
+	}
+}
+
+func TestGetShowsConflicts(t *testing.T) {
+	cs, st := setup(t, "p")
+	id := save(t, cs, nil)
+	m, _ := st.Get(ctx, id)
+	m.Version, m.UpdatedBy, m.BaseVersion, m.Title = m.Version+1, "other", 0, "remote edit"
+	if _, err := st.ApplyRemote(ctx, "other", 1, []store.Op{{Seq: 1, Memory: m}}); err != nil {
+		t.Fatal(err)
+	}
+	_, out := call(t, cs, "memory_get", map[string]any{"id": id})
+	if c, _ := out["open_conflicts"].([]any); len(c) != 1 {
+		t.Fatalf("%v", out)
+	}
+}
+
+func TestDeleteThenGet(t *testing.T) {
+	cs, _ := setup(t, "p")
+	id := save(t, cs, nil)
+	if res, _ := call(t, cs, "memory_delete", map[string]any{"id": id}); res.IsError {
+		t.Fatal("delete failed")
+	}
+	if res, _ := call(t, cs, "memory_get", map[string]any{"id": id}); !res.IsError {
+		t.Fatal("want IsError")
+	}
+}
