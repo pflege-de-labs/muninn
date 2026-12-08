@@ -151,9 +151,10 @@ func TestApplyStaleNoConflict(t *testing.T) {
 	if g, _ := a.Get(ctx, m.ID); g.Title != "b" {
 		t.Fatalf("got %q", g.Title)
 	}
-	// a's older ops arriving again at b are stale, not concurrent.
-	if res := ship(t, a, b); res.Conflicts != 0 {
-		t.Fatalf("result %+v", res)
+	// a's older ops re-delivered to b are stale, not concurrent.
+	ops, _ := a.PendingOps(ctx, 0)
+	if res, err := b.ApplyRemote(ctx, a.MachineID(), ops[len(ops)-1].Seq, ops); err != nil || res != (ApplyResult{}) {
+		t.Fatalf("result %+v %v", res, err)
 	}
 }
 
