@@ -33,6 +33,30 @@ The server exposes `memory_search`, `memory_get`, `memory_save`, `memory_update`
 `memory_delete`. The project is the normalized `origin` URL of the git repo in the
 working directory; outside a repo only global memories are used.
 
+## Agent hooks
+
+Hooks make agents use muninn without having to remember it: `session-start` injects
+the approved memories for the current project and global ones (max 50, 8 KB) as context,
+and `stop` asks the agent to save a lesson after a turn that edited files or hit an error.
+
+Claude Code, `~/.claude/settings.json`:
+
+```json
+{
+  "hooks": {
+    "SessionStart": [{"hooks": [{"type": "command", "command": "muninn hook session-start", "timeout": 10}]}],
+    "Stop": [{"hooks": [{"type": "command", "command": "muninn hook stop", "timeout": 10}]}]
+  }
+}
+```
+
+Codex: add a `SessionStart` hook running `muninn hook session-start` to `~/.codex/hooks.json`
+(the stop reminder reads Claude Code transcripts only).
+
+Both hooks read the local database only and never fail the session. Memories pulled by
+`muninn mcp`'s startup sync show up from the next session. Each stop reminder costs one
+extra agent turn; drop the Stop hook if that is too much.
+
 ## CLI
 
 | Command | Purpose |
