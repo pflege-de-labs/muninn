@@ -17,13 +17,14 @@ muninn init
 ```
 
 `muninn init` creates the config, the database and an age key, then prints the
-agent registration commands. macOS and Linux only.
+agent registration commands. macOS and Linux only. On additional machines, copy
+`age.key` from the first machine before their first sync (see below).
 
 ## Agent setup
 
 ```sh
-claude mcp add muninn -- muninn mcp     # Claude Code
-codex mcp add muninn -- muninn mcp      # Codex
+claude mcp add --scope user muninn -- muninn mcp     # Claude Code, all projects
+codex mcp add muninn -- muninn mcp                   # Codex
 ```
 
 Cursor: add `{"mcpServers":{"muninn":{"command":"muninn","args":["mcp"]}}}` to `~/.cursor/mcp.json`.
@@ -38,10 +39,11 @@ working directory; outside a repo only global memories are used.
 |---|---|
 | `muninn add --title --kind --applicability [--tag] [--global] [--body]` | Add a memory (body from stdin if omitted) |
 | `muninn search <terms...> [--limit]` | Full-text search |
-| `muninn list [--scope project\|global\|all] [--conflicts]` | List memories |
+| `muninn list [--scope project\|global\|all] [--conflicts]` | List memories (`--conflicts`: all scopes unless `--scope` given) |
 | `muninn show <id>` / `edit <id>` / `rm <id>` | Inspect, edit in `$EDITOR`, delete |
 | `muninn sync` | Pull then push |
 | `muninn resolve <copy-id>` | Accept a conflict copy |
+| `muninn reidentify` | New machine id after copying or restoring the database |
 | `muninn man`, `muninn completion <shell>` | Man page, shell completions |
 
 Kinds: `workflow`, `correction`, `debugging_pattern`, `gotcha`, `convention`.
@@ -69,8 +71,14 @@ Files: `age.key` (0600) in the config dir; `muninn.db` and `sync.lock` in
 
 1. Use a private bucket (versioning is recommended) or a `file://` folder (NAS, Syncthing).
 2. Set `remote` in `config.yaml`; AWS credentials come from the standard chain.
-3. Copy `age.key` to the same path on every machine.
+3. Copy `age.key` from the first machine to the same path on every other machine
+   before its first sync. Run `muninn init` there only after copying (it keeps an
+   existing key). The first sync stores the key's public half as `recipient` in the
+   remote; a machine with a different key is refused until you copy the right one.
 4. Run `muninn sync`. `muninn mcp` also syncs at start, every `sync-interval` and on exit.
+
+Switching `remote` just works: the next sync pushes this machine's full log to the new
+remote.
 
 Scope the IAM policy to the prefix:
 
@@ -92,8 +100,10 @@ Scope the IAM policy to the prefix:
 Concurrent edits on two machines are never overwritten: the losing edit is kept as a
 conflict copy and excluded from search.
 
-1. `muninn list --conflicts` lists the copies.
-2. `muninn show <id>` on the original shows its open conflicts.
+1. `muninn list --conflicts` lists the copies (all scopes).
+2. `muninn show <id>` on the original shows its open conflicts. If a delete beat the
+   edit, the original is deleted and `show` reports it as not found; use the copy id
+   from `list --conflicts`.
 3. `muninn resolve <copy-id>` takes the copy's content; or `muninn edit` the original and `muninn rm` the copy.
 
 ## Security and known limits
@@ -104,9 +114,9 @@ conflict copy and excluded from search.
 - `muninn rm` only tombstones. Old content stays in encrypted remote segments and in
   old S3 object versions if versioning is on, readable only with the age key.
   `muninn purge` is on the [roadmap](docs/roadmap.md).
-- Pointing a machine that has already pushed at a new, empty remote makes other machines
-  wait for the missing ops ("waiting for ops ..."). Recover by copying the old remote's
-  segments into the new one; a reset command is on the roadmap.
+- Copying or restoring `muninn.db` onto another machine copies its machine id. Sync then
+  refuses to push ("machine id ... already used by other history"); run
+  `muninn reidentify` on the copy, then restart its `muninn mcp` processes.
 
 ## Design
 

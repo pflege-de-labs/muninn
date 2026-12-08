@@ -79,8 +79,8 @@ you   ──CLI────────▶ muninn ...  ─┘
     kept in sync with triggers).
   - `ops(seq, memory_id, op, version, payload)`: this machine's change log, one row
     per local mutation, `payload` = full memory JSON snapshot (or tombstone).
-  - `meta(key, value)`: `machine_id`, `pushed_seq`, `clock`, and per-remote-machine
-    `applied_seq:<machine_id>`.
+  - `meta(key, value)`: `machine_id`, `pushed_seq`, `clock`, `remote_url`, and
+    per-remote-machine `applied_seq:<machine_id>`.
 - `machine_id` is random, generated on first DB creation and stored **in the DB**, so a
   wiped DB becomes a new machine and never reuses another log's sequence numbers.
 - Every local mutation (memory row + op row + clock bump) happens in one
@@ -139,10 +139,18 @@ Remote URL in config: `s3://bucket/prefix` or `file:///path`. Both implement one
 object-store interface (put, get, list by prefix).
 
 ```
+<prefix>/recipient
 <prefix>/ops/<machine_id>/<first_seq:020d>-<last_seq:020d>.jsonl.gz.age
 ```
 
 Each machine writes only its own folder → no cross-machine write conflicts.
+
+**Recipient:** `<prefix>/recipient` holds the age public key in plaintext. At the start
+of every sync (after the lock) a machine writes it if missing (the first machine claims
+the remote); if it differs from its own key, sync fails without pulling or pushing.
+
+**Remote switch:** `meta.remote_url` records the configured remote; when it changes,
+`pushed_seq` is reset to 0 so the new remote receives the full log (re-push is idempotent).
 
 **Lock:** a whole sync (pull + push) runs under a non-blocking `flock` on
 `$XDG_DATA_HOME/muninn/sync.lock`; if another local process holds it, skip this round.
@@ -151,6 +159,14 @@ Each machine writes only its own folder → no cross-machine write conflicts.
 (bounded batch); JSONL → gzip → age-encrypt → put; on success set `pushed_seq`.
 A crash after put but before updating `pushed_seq` re-pushes overlapping ops later;
 applying an op twice is a no-op, so this is safe.
+Before each put, own segments overlapping the batch are fetched; if any overlapping seq
+holds a different (memory id, version), another database uses this machine id (copied
+or restored DB) and the push is refused with a hint to run `muninn reidentify`.
+
+**Reidentify:** `muninn reidentify` gives the DB a new `machine_id`, resets `pushed_seq`,
+and replaces the own op log (restarting at seq 1) with one snapshot op per memory row
+(tombstones and conflict copies included, keeping their version keys); peers apply them
+idempotently.
 
 **Pull:** list `ops/`, for each other machine list its segments, fetch those with
 `last_seq > applied_seq:<machine>` in order, decrypt, apply each op with the LWW rule
@@ -173,10 +189,12 @@ compaction (periodic encrypted snapshot + log trim) is deferred.
 ### Encryption
 
 - `filippo.io/age`, X25519 identity at `$XDG_CONFIG_HOME/muninn/age.key` (mode 0600).
-- `muninn init` creates it if missing; the user copies the same file to every machine.
+- `muninn init` creates it if missing; the user copies the same file to every other
+  machine before its first sync.
 - Segments are encrypted to the identity's recipient; decrypted with the identity.
 - Remote configured but key missing → sync fails with a message telling the user to
-  copy the key from another machine or run `muninn init`.
+  copy the key from a machine that already syncs (`muninn init` only on the first).
+- Key differs from the remote's `recipient` → sync fails before pulling or pushing.
 - Object names reveal machine ids and sequence numbers only, never content.
 
 ### S3
@@ -194,10 +212,10 @@ Official Go SDK `github.com/modelcontextprotocol/go-sdk`.
 | Tool | Input | Output |
 |------|-------|--------|
 | `memory_search` | `query`, `kind?`, `project?`, `limit?` (default 5, max 50) | id, title, kind, project, applicability, snippet |
-| `memory_get` | `id` | full memory |
+| `memory_get` | `id` | full memory incl. `status`, `conflict_of`, `open_conflicts` |
 | `memory_save` | `title`, `body`, `kind`, `applicability`, `tags?`, `global?`, `project?` | id |
-| `memory_update` | `id`, any of title/body/kind/applicability/tags | id |
-| `memory_delete` | `id` | ok |
+| `memory_update` | `id`, any of title/body/kind/applicability/tags | id (refused for conflict copies) |
+| `memory_delete` | `id` | ok (refused for conflict copies) |
 
 - Search scope: current project + global, `status=approved`, not deleted, ranked by
   FTS5 bm25. Query is tokenized and each term quoted (no raw FTS syntax from agents);
@@ -207,21 +225,24 @@ Official Go SDK `github.com/modelcontextprotocol/go-sdk`.
   (title ≤ 200 chars, body ≤ 16 KiB).
 - Server `instructions`: search before non-trivial work and after failures that may
   have a known fix; save a lesson after a non-obvious fix or a user correction; search
-  first to avoid duplicates and update instead; never store secrets, credentials,
-  hostnames, customer or personal data.
+  first to avoid duplicates and update instead; relay open conflicts to the user and
+  never resolve them; never store secrets, credentials, hostnames, customer or
+  personal data.
 
 ### CLI (kong)
 
 - `muninn init` — create config (if missing), DB, age key; print next steps including
-  `claude mcp add muninn -- muninn mcp` and equivalents.
+  `claude mcp add --scope user muninn -- muninn mcp` and equivalents.
 - `muninn mcp` — stdio MCP server.
 - `muninn sync` — pull + push, print counts.
-- `muninn search <terms…>`, `muninn list [--scope project|global|all] [--conflicts]`,
-  `muninn show <id>`.
+- `muninn search <terms…>`, `muninn list [--scope project|global|all] [--conflicts]`
+  (`--conflicts` defaults to all scopes), `muninn show <id>`.
 - `muninn add` — flags for fields, body from `--body` or stdin; `source=human`.
 - `muninn edit <id>` — memory as Markdown with YAML front matter in `$EDITOR`, parsed
-  back on save; unchanged file → no op.
+  back on save; unchanged file → no op; if the memory changed meanwhile (e.g. synced in)
+  the save is refused and the draft kept.
 - `muninn rm <id>`.
+- `muninn reidentify` — new machine id after copying or restoring the DB (see Sync).
 - `muninn resolve <conflict-copy-id>` — take the copy's content as the new version of
   the original and delete the copy.
 - `muninn man` (mango-kong), `muninn completion <shell>` (miekg/king).
@@ -257,6 +278,8 @@ the feature exists.
   in old S3 object versions if bucket versioning is on). Readable only with the age key.
   `muninn purge` is on the roadmap; the remote layout already allows it (purge marker,
   each machine rewrites its own segments under the same names).
+- A copied or restored DB shares the original's machine id; sync refuses to push until
+  `muninn reidentify` is run on one of them.
 
 ## Testing
 
