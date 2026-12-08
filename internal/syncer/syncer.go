@@ -17,6 +17,8 @@ import (
 
 var ErrNoKey = errors.New("no age key: copy age.key from a machine that already syncs; run `muninn init` only on the first machine")
 
+const foreignKeyHint = "remote has data encrypted with a different age.key; copy age.key from a machine that already syncs"
+
 // recipientKey holds the remote's age public key in plaintext so a machine with the wrong key stops before pushing.
 const recipientKey = "recipient"
 
@@ -65,6 +67,10 @@ func (s *Syncer) Sync(ctx context.Context) (Result, error) {
 	}
 	var res Result
 	pullErr := s.pull(ctx, &res)
+	// Ops pushed under a key the remote's data was not encrypted to would be unreadable for every other machine.
+	if _, ok := errors.AsType[*age.NoIdentityMatchError](pullErr); ok {
+		return res, errors.Join(pullErr, errors.New("not pushing: "+foreignKeyHint))
+	}
 	return res, errors.Join(pullErr, s.push(ctx, &res))
 }
 
@@ -77,6 +83,9 @@ func (s *Syncer) checkRecipient(ctx context.Context) error {
 		return fmt.Errorf("list remote recipient: %w", err)
 	}
 	if !slices.Contains(keys, recipientKey) {
+		if err := s.checkReadable(ctx); err != nil {
+			return err
+		}
 		if err := s.Remote.Put(ctx, recipientKey, []byte(want+"\n")); err != nil {
 			return fmt.Errorf("claim remote: %w", err)
 		}
@@ -88,6 +97,40 @@ func (s *Syncer) checkRecipient(ctx context.Context) error {
 	}
 	if got := strings.TrimSpace(string(data)); got != want {
 		return fmt.Errorf("age.key does not match this remote (remote expects %s); copy age.key from a machine that already syncs", got)
+	}
+	return nil
+}
+
+// checkReadable allows claiming only if the remote has no segments or this key decrypts one, since recipient may lag behind ops/.
+func (s *Syncer) checkReadable(ctx context.Context) error {
+	keys, err := s.Remote.List(ctx, "ops/")
+	if err != nil {
+		return fmt.Errorf("list remote: %w", err)
+	}
+	var errs []error
+	foreign := ""
+	// Any readable segment proves the key: foreign or corrupt ones may sit beside it (e.g. left by a wrong key before recovery).
+	for _, k := range keys {
+		if _, _, _, ok := ParseSegmentKey(k); !ok {
+			continue
+		}
+		data, err := s.Remote.Get(ctx, k)
+		if err == nil {
+			_, err = decodeSegment(data, s.Identity)
+		}
+		if err == nil {
+			return nil
+		}
+		if _, ok := errors.AsType[*age.NoIdentityMatchError](err); ok && foreign == "" {
+			foreign = k
+		}
+		errs = append(errs, fmt.Errorf("segment %s: %w", k, err))
+	}
+	if foreign != "" {
+		return fmt.Errorf("%s (segment %s)", foreignKeyHint, foreign)
+	}
+	if len(errs) > 0 {
+		return fmt.Errorf("remote has no recipient and no readable segment: %w", errors.Join(errs...))
 	}
 	return nil
 }
@@ -220,7 +263,7 @@ func (s *Syncer) checkOwnHistory(ctx context.Context, own string, ops []store.Op
 		// Fail closed: an unreadable own segment might hold history we would overwrite.
 		remoteOps, err := s.fetch(ctx, segment{k, f, l})
 		if err != nil {
-			return fmt.Errorf("push: check own segment %s: %w", k, err)
+			return fmt.Errorf("push: check own segment %s: %w (copy the correct age.key; if this database was copied or restored, run `muninn reidentify`)", k, err)
 		}
 		for _, r := range remoteOps {
 			if r.Seq < first || r.Seq > last {

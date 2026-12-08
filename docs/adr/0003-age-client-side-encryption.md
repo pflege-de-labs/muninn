@@ -21,11 +21,20 @@ the recipient of `age.key` (config dir, mode 0600). `muninn init` creates the ke
 user copies it to each machine. Object names expose machine ids and sequence numbers,
 never content.
 
+The remote also holds `recipient`: the key's public half in plaintext, not secret. Each
+sync compares it with its own key and refuses on mismatch, so a machine with the wrong
+key never pushes. If `recipient` is missing, a machine claims the remote only when
+`ops/` holds no segments or it can decrypt at least one; a segment it cannot decrypt
+during pull also stops its push.
+
 ### Consequences
 
 * Good: the provider and anyone with bucket access see only ciphertext.
 * Bad: losing `age.key` makes the remote unreadable; there is no recovery.
 * Bad: key distribution is manual.
+* Bad: if a wrong key ever claims the remote, recovery is manual: delete
+  `<remote>/recipient` and the wrong machine's `ops/<machine-id>/`, then sync from a
+  machine with the correct key.
 * Bad: the local DB stays plaintext, and `rm` leaves content in old encrypted segments
   until `muninn purge` exists.
 

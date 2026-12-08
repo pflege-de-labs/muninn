@@ -259,22 +259,119 @@ func TestWrongKeyRefused(t *testing.T) {
 	}
 }
 
-// Without the recipient object (e.g. not yet folder-synced) a wrong key still fails to decrypt and never advances.
+// Without the recipient object (e.g. not yet folder-synced) a wrong key must not claim the remote, pull or push.
 func TestPullWrongKeyDoesNotAdvance(t *testing.T) {
-	rd := t.TempDir()
-	a, sa := newMachine(t, rd, newIdentity(t))
+	rd, idA := t.TempDir(), newIdentity(t)
+	a, sa := newMachine(t, rd, idA)
 	b, sb := newMachine(t, rd, newIdentity(t))
 	create(t, a, "one")
+	create(t, b, "mine")
 	sync(t, sa)
-	if err := os.Remove(filepath.Join(rd, "recipient")); err != nil {
+	recipient := filepath.Join(rd, "recipient")
+	if err := os.Remove(recipient); err != nil {
 		t.Fatal(err)
 	}
 	_, err := sb.Sync(ctx)
-	if err == nil || !strings.Contains(err.Error(), a.MachineID()) {
-		t.Fatalf("want error naming %s, got %v", a.MachineID(), err)
+	if err == nil || !strings.Contains(err.Error(), "different age.key") || !strings.Contains(err.Error(), a.MachineID()) {
+		t.Fatalf("want wrong-key refusal naming %s, got %v", a.MachineID(), err)
+	}
+	if _, err := os.Stat(recipient); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("B claimed the remote: %v", err)
 	}
 	if got := applied(t, b, a.MachineID()); got != 0 {
 		t.Fatalf("applied %d", got)
+	}
+	if pending, _ := b.PendingOps(ctx, 0); len(pending) != 1 {
+		t.Fatalf("B pushed or marked pushed: %d pending", len(pending))
+	}
+	if keys, _ := sb.Remote.List(ctx, "ops/"+b.MachineID()+"/"); len(keys) != 0 {
+		t.Fatalf("B segments %v", keys)
+	}
+	create(t, a, "two")
+	if r := sync(t, sa); r.Pushed != 1 {
+		t.Fatalf("A result %+v", r)
+	}
+	if got, _ := os.ReadFile(recipient); strings.TrimSpace(string(got)) != idA.Recipient().String() {
+		t.Fatalf("A did not re-claim the remote: %q", got)
+	}
+	sb.Identity = idA
+	if r := sync(t, sb); r.Pushed != 1 || r.Pulled != 2 {
+		t.Fatalf("B result %+v", r)
+	}
+	sync(t, sa)
+	if !slices.Equal(state(t, a), state(t, b)) {
+		t.Fatalf("not converged:\n%v\n%v", state(t, a), state(t, b))
+	}
+}
+
+// If a wrong key ever claimed the remote, a segment it cannot decrypt still stops its push.
+func TestUndecryptableSegmentSkipsPush(t *testing.T) {
+	rd, idB := t.TempDir(), newIdentity(t)
+	a, sa := newMachine(t, rd, newIdentity(t))
+	b, sb := newMachine(t, rd, idB)
+	create(t, a, "one")
+	create(t, b, "mine")
+	sync(t, sa)
+	if err := os.WriteFile(filepath.Join(rd, "recipient"), []byte(idB.Recipient().String()+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sb.Sync(ctx); err == nil || !strings.Contains(err.Error(), a.MachineID()) {
+		t.Fatalf("want error naming %s, got %v", a.MachineID(), err)
+	}
+	if pending, _ := b.PendingOps(ctx, 0); len(pending) != 1 {
+		t.Fatalf("B pushed or marked pushed: %d pending", len(pending))
+	}
+	if keys, _ := sb.Remote.List(ctx, "ops/"+b.MachineID()+"/"); len(keys) != 0 {
+		t.Fatalf("B segments %v", keys)
+	}
+}
+
+// Recovery from a wrong-key claim: a correct machine re-claims although foreign segments sort first.
+func TestClaimWithForeignSegmentPresent(t *testing.T) {
+	rd, idA := t.TempDir(), newIdentity(t)
+	a, sa := newMachine(t, rd, idA)
+	create(t, a, "one")
+	sync(t, sa)
+	other := newIdentity(t)
+	o, _ := newMachine(t, t.TempDir(), other)
+	create(t, o, "foreign")
+	ops, _ := o.PendingOps(ctx, 0)
+	data, err := encodeSegment(ops, other.Recipient())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sa.Remote.Put(ctx, SegmentKey("00000000-foreign", 1, 1), data); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(rd, "recipient")); err != nil {
+		t.Fatal(err)
+	}
+	create(t, a, "two")
+	_, err = sa.Sync(ctx)
+	if got, _ := sa.Remote.Get(ctx, "recipient"); strings.TrimSpace(string(got)) != idA.Recipient().String() {
+		t.Fatalf("A did not re-claim: %q, %v", got, err)
+	}
+	if err == nil || !strings.Contains(err.Error(), "not pushing") {
+		t.Fatalf("want push skipped while foreign segment remains, got %v", err)
+	}
+}
+
+// An unreadable own segment blocks the push; the error must say how to recover.
+func TestUnreadableOwnSegmentHint(t *testing.T) {
+	rd, id := t.TempDir(), newIdentity(t)
+	a, sa := newMachine(t, rd, id)
+	create(t, a, "one")
+	sync(t, sa)
+	seg := filepath.Join(rd, filepath.FromSlash(SegmentKey(a.MachineID(), 1, 1)))
+	if err := os.WriteFile(seg, []byte("garbage"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.MarkPushed(ctx, 0); err != nil {
+		t.Fatal(err)
+	}
+	_, err := sa.Sync(ctx)
+	if err == nil || !strings.Contains(err.Error(), "copy the correct age.key") || !strings.Contains(err.Error(), "muninn reidentify") {
+		t.Fatalf("want recovery hint, got %v", err)
 	}
 }
 

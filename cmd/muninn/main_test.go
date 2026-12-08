@@ -317,6 +317,8 @@ func TestSyncPrintsCountsOnError(t *testing.T) {
 	h := newHome(t)
 	h.run("init")
 	rd := t.TempDir()
+	// Claim first: an unclaimed remote whose only segment is unreadable is refused before pull.
+	h.run("sync", "--remote", "file://"+rd)
 	h.run("add", "--global", "--title", "t", "--kind", "gotcha", "--applicability", "a", "--body", "b")
 	bad := filepath.Join(rd, "ops", "other", fmt.Sprintf("%020d-%020d.jsonl.gz.age", 1, 1))
 	os.MkdirAll(filepath.Dir(bad), 0o755)

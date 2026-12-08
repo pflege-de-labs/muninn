@@ -74,7 +74,8 @@ Files: `age.key` (0600) in the config dir; `muninn.db` and `sync.lock` in
 3. Copy `age.key` from the first machine to the same path on every other machine
    before its first sync. Run `muninn init` there only after copying (it keeps an
    existing key). The first sync stores the key's public half as `recipient` in the
-   remote; a machine with a different key is refused until you copy the right one.
+   remote; a machine with a different key is refused until you copy the right one,
+   also while `recipient` is missing but segments exist (e.g. folder sync still copying).
 4. Run `muninn sync`. `muninn mcp` also syncs at start, every `sync-interval` and on exit.
 
 Switching `remote` just works: the next sync pushes this machine's full log to the new
@@ -117,6 +118,10 @@ conflict copy and excluded from search.
 - Copying or restoring `muninn.db` onto another machine copies its machine id. Sync then
   refuses to push ("machine id ... already used by other history"); run
   `muninn reidentify` on the copy, then restart its `muninn mcp` processes.
+- If a machine with the wrong `age.key` ever claimed the remote ("age.key does not
+  match this remote" on correct machines), delete `<remote>/recipient` and the wrong
+  machine's `<remote>/ops/<machine-id>/` (named in the sync error; its ops are unreadable
+  anyway), then run `muninn sync` on a machine with the correct key to re-claim it.
 
 ## Design
 
