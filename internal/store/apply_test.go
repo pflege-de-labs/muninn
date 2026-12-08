@@ -259,8 +259,12 @@ func TestNoCopyOfCopy(t *testing.T) {
 	a, b, _ := concurrentEdit(t)
 	exchange(t, a, b)
 	c := oneCopy(t, a, b)
-	a.Update(ctx, c.ID, Patch{Title: str("copy a")})
-	b.Update(ctx, c.ID, Patch{Title: str("copy b")})
+	if _, err := a.Update(ctx, c.ID, Patch{Title: str("copy a")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Update(ctx, c.ID, Patch{Title: str("copy b")}); err != nil {
+		t.Fatal(err)
+	}
 	exchange(t, a, b)
 	oneCopy(t, a, b)
 	if copyRows(t, a) != 1 || !slices.Equal(rows(t, a), rows(t, b)) {
@@ -307,9 +311,13 @@ func TestEditBeatsDeleteNoCopy(t *testing.T) {
 	a, b := pair(t)
 	m, _ := a.Create(ctx, nm("p", "orig"))
 	ship(t, a, b)
-	a.Delete(ctx, m.ID)
+	if err := a.Delete(ctx, m.ID); err != nil {
+		t.Fatal(err)
+	}
 	clockAt(b, time.Now().Add(time.Hour))
-	b.Update(ctx, m.ID, Patch{Title: str("edit b")})
+	if _, err := b.Update(ctx, m.ID, Patch{Title: str("edit b")}); err != nil {
+		t.Fatal(err)
+	}
 	exchange(t, a, b)
 	for _, s := range []*Store{a, b} {
 		if g, err := s.Get(ctx, m.ID); err != nil || g.Title != "edit b" {
