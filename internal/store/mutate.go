@@ -181,6 +181,9 @@ func (s *Store) Delete(ctx context.Context, id string) error {
 }
 
 func (s *Store) List(ctx context.Context, f ListFilter) ([]memory.Memory, error) {
+	if f.Projects != nil && len(f.Projects) == 0 {
+		return nil, nil
+	}
 	q := `SELECT ` + cols + ` FROM memories WHERE deleted=0`
 	var args []any
 	if f.Conflicts || f.ConflictOf != "" {
