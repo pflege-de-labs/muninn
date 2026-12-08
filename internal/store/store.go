@@ -15,7 +15,10 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-var ErrNotFound = errors.New("memory not found")
+var (
+	ErrNotFound = errors.New("memory not found")
+	ErrStale    = errors.New("memory changed since it was read")
+)
 
 type Store struct {
 	db      *sql.DB

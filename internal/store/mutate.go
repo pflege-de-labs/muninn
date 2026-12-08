@@ -23,6 +23,7 @@ type Patch struct {
 	Title, Body, Applicability *string
 	Kind                       *memory.Kind
 	Tags                       *[]string
+	IfVersion                  int64 // non-zero: fail with ErrStale unless the row is still at this version
 }
 
 type ListFilter struct {
@@ -143,6 +144,9 @@ func (s *Store) updateTx(ctx context.Context, tx *sql.Tx, id string, p Patch) (m
 	}
 	if m.Deleted {
 		return m, ErrNotFound
+	}
+	if p.IfVersion != 0 && p.IfVersion != m.Version {
+		return m, ErrStale
 	}
 	m.BaseVersion = m.Version
 	if p.Title != nil {

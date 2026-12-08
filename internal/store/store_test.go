@@ -2,8 +2,10 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -192,5 +194,100 @@ func TestListFilter(t *testing.T) {
 	}
 	if l, _ = s.List(ctx, ListFilter{Limit: 1}); len(l) != 1 {
 		t.Fatal("limit")
+	}
+}
+
+func TestUpdateIfVersion(t *testing.T) {
+	s := open(t)
+	c, _ := s.Create(ctx, nm("p", "t"))
+	if _, err := s.Update(ctx, c.ID, Patch{Title: str("other"), IfVersion: c.Version + 1}); !errors.Is(err, ErrStale) {
+		t.Fatalf("want ErrStale, got %v", err)
+	}
+	if g, _ := s.Get(ctx, c.ID); g.Title != "t" {
+		t.Fatalf("stale update written: %q", g.Title)
+	}
+	if ops, _ := s.PendingOps(ctx, 0); len(ops) != 1 {
+		t.Fatalf("stale update logged: %d ops", len(ops))
+	}
+	if _, err := s.Update(ctx, c.ID, Patch{Title: str("ok"), IfVersion: c.Version}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSeqGapFreeAfterRollback(t *testing.T) {
+	s := open(t)
+	s.Create(ctx, nm("p", "1"))
+	boom := errors.New("boom")
+	err := s.withTx(ctx, func(tx *sql.Tx) error {
+		if _, err := s.putTx(ctx, tx, memory.Memory{ID: "x", Title: "x", Body: "b", Applicability: "a", Kind: memory.KindGotcha}, "create"); err != nil {
+			return err
+		}
+		return boom
+	})
+	if !errors.Is(err, boom) {
+		t.Fatal(err)
+	}
+	s.Create(ctx, nm("p", "2"))
+	ops, _ := s.PendingOps(ctx, 0)
+	if len(ops) != 2 || ops[1].Seq != 2 {
+		t.Fatalf("ops %+v", ops)
+	}
+}
+
+func TestUseRemote(t *testing.T) {
+	s := open(t)
+	s.Create(ctx, nm("p", "1"))
+	s.MarkPushed(ctx, 1)
+	pending := func() int {
+		ops, _ := s.PendingOps(ctx, 0)
+		return len(ops)
+	}
+	// First remote is only recorded: nothing to rewind.
+	for _, url := range []string{"file:///a", "file:///a"} {
+		if reset, err := s.UseRemote(ctx, url); err != nil || reset || pending() != 0 {
+			t.Fatalf("%s: reset=%v err=%v pending=%d", url, reset, err, pending())
+		}
+	}
+	if reset, err := s.UseRemote(ctx, "file:///b"); err != nil || !reset || pending() != 1 {
+		t.Fatalf("switch: reset=%v err=%v pending=%d", reset, err, pending())
+	}
+}
+
+func TestReidentify(t *testing.T) {
+	a, b, _ := concurrentEdit(t)
+	exchange(t, a, b)
+	oneCopy(t, a, b)
+	d, _ := a.Create(ctx, nm("p", "gone"))
+	a.Delete(ctx, d.ID)
+	ship(t, a, b)
+	a.MarkPushed(ctx, 3)
+	old := a.MachineID()
+	if err := a.Reidentify(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if a.MachineID() == old || a.MachineID() == "" {
+		t.Fatalf("id %q unchanged", a.MachineID())
+	}
+	var stored string
+	a.db.QueryRow(`SELECT value FROM meta WHERE key='machine_id'`).Scan(&stored)
+	if stored != a.MachineID() {
+		t.Fatalf("stored id %q", stored)
+	}
+	ops, err := a.PendingOps(ctx, 0)
+	if err != nil || len(ops) != len(rows(t, a)) {
+		t.Fatalf("ops %d rows %d err %v", len(ops), len(rows(t, a)), err)
+	}
+	for i, o := range ops {
+		if o.Seq != int64(i+1) {
+			t.Fatalf("op %d has seq %d", i, o.Seq)
+		}
+	}
+	cs := open(t)
+	ship(t, a, cs)
+	if !slices.Equal(rows(t, cs), rows(t, a)) {
+		t.Fatalf("snapshot replay diverged:\n%v\n%v", rows(t, cs), rows(t, a))
+	}
+	if r := ship(t, a, b); r.Applied != 0 || r.Conflicts != 0 {
+		t.Fatalf("peer changed by snapshot ops: %+v", r)
 	}
 }
