@@ -80,9 +80,20 @@ func (s *Store) putTx(ctx context.Context, tx *sql.Tx, m memory.Memory, op strin
 	if m.Tags == nil {
 		m.Tags = []string{}
 	}
+	if err := writeTx(ctx, tx, m); err != nil {
+		return m, err
+	}
+	return m, logTx(ctx, tx, m, op)
+}
+
+// writeTx upserts the snapshot as given; remote rows and conflict copies keep their version key.
+func writeTx(ctx context.Context, tx *sql.Tx, m memory.Memory) error {
+	if m.Tags == nil {
+		m.Tags = []string{}
+	}
 	tags, err := json.Marshal(m.Tags)
 	if err != nil {
-		return m, err
+		return err
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO memories(`+cols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(id) DO UPDATE SET project=excluded.project, title=excluded.title, body=excluded.body,
@@ -92,16 +103,17 @@ func (s *Store) putTx(ctx context.Context, tx *sql.Tx, m memory.Memory, op strin
 		deleted=excluded.deleted`,
 		m.ID, m.Project, m.Title, m.Body, m.Kind, m.Applicability, string(tags), m.Source, m.Status,
 		m.ConflictOf, m.CreatedAt.UnixNano(), m.UpdatedAt.UnixNano(), m.Version, m.BaseVersion, m.UpdatedBy, m.Deleted)
-	if err != nil {
-		return m, err
-	}
+	return err
+}
+
+func logTx(ctx context.Context, tx *sql.Tx, m memory.Memory, op string) error {
 	payload, err := json.Marshal(m)
 	if err != nil {
-		return m, err
+		return err
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO ops(memory_id, op, version, payload) VALUES (?,?,?,?)`,
 		m.ID, op, m.Version, string(payload))
-	return m, err
+	return err
 }
 
 func (s *Store) Create(ctx context.Context, n NewMemory) (memory.Memory, error) {
