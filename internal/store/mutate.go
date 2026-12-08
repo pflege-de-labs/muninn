@@ -30,6 +30,7 @@ type ListFilter struct {
 	Projects   []string // nil = all
 	Conflicts  bool
 	ConflictOf string
+	Status     memory.Status // empty = any (except conflict copies, see Conflicts)
 	Limit      int
 }
 
@@ -210,6 +211,10 @@ func (s *Store) List(ctx context.Context, f ListFilter) ([]memory.Memory, error)
 	if f.ConflictOf != "" {
 		q += ` AND conflict_of=?`
 		args = append(args, f.ConflictOf)
+	}
+	if f.Status != "" {
+		q += ` AND status=?`
+		args = append(args, f.Status)
 	}
 	if f.Projects != nil {
 		// #nosec G202 -- only a count of ? placeholders is concatenated; values are bound
