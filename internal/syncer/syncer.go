@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"maps"
 	"slices"
 	"strings"
@@ -54,6 +53,10 @@ func (s *Syncer) Sync(ctx context.Context) (Result, error) {
 		return Result{Skipped: true}, nil
 	}
 	defer f.Close()
+	// Pushing under a stale id would mark the reidentified log as pushed and strand it on peers.
+	if id, err := s.Store.StoredMachineID(ctx); err != nil || id != s.Store.MachineID() {
+		return Result{}, errors.Join(err, errors.New("machine id changed (muninn reidentify); restart this process"))
+	}
 	if err := s.checkRecipient(ctx); err != nil {
 		return Result{}, err
 	}
@@ -68,13 +71,18 @@ func (s *Syncer) Sync(ctx context.Context) (Result, error) {
 // checkRecipient lets the first machine claim the remote and refuses machines whose key cannot read it.
 func (s *Syncer) checkRecipient(ctx context.Context) error {
 	want := s.Identity.Recipient().String()
-	data, err := s.Remote.Get(ctx, recipientKey)
-	if errors.Is(err, fs.ErrNotExist) {
+	// List, not Get: S3 may answer Get on a missing key with 403 when ListBucket is prefix-scoped.
+	keys, err := s.Remote.List(ctx, recipientKey)
+	if err != nil {
+		return fmt.Errorf("list remote recipient: %w", err)
+	}
+	if !slices.Contains(keys, recipientKey) {
 		if err := s.Remote.Put(ctx, recipientKey, []byte(want+"\n")); err != nil {
 			return fmt.Errorf("claim remote: %w", err)
 		}
 		return nil
 	}
+	data, err := s.Remote.Get(ctx, recipientKey)
 	if err != nil {
 		return fmt.Errorf("read remote recipient: %w", err)
 	}
@@ -193,8 +201,7 @@ func (s *Syncer) push(ctx context.Context, res *Result) error {
 	}
 }
 
-// checkOwnHistory refuses to overwrite own segments that hold different ops, i.e. another database pushes under this id.
-// Re-pushing identical ops (crash before MarkPushed, remote switched back) passes.
+// checkOwnHistory refuses to overwrite own segments holding different ops; identical re-pushes (crash, remote switched back) pass.
 func (s *Syncer) checkOwnHistory(ctx context.Context, own string, ops []store.Op) error {
 	keys, err := s.Remote.List(ctx, "ops/"+own+"/")
 	if err != nil {

@@ -110,6 +110,13 @@ func (s *Store) Close() error { return s.db.Close() }
 
 func (s *Store) MachineID() string { return s.machine }
 
+// StoredMachineID reads the id from the DB; it differs from MachineID after another process ran Reidentify.
+func (s *Store) StoredMachineID(ctx context.Context) (string, error) {
+	var id string
+	err := s.db.QueryRowContext(ctx, `SELECT value FROM meta WHERE key='machine_id'`).Scan(&id)
+	return id, err
+}
+
 func (s *Store) withTx(ctx context.Context, fn func(*sql.Tx) error) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {

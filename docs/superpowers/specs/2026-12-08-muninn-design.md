@@ -166,7 +166,7 @@ or restored DB) and the push is refused with a hint to run `muninn reidentify`.
 **Reidentify:** `muninn reidentify` gives the DB a new `machine_id`, resets `pushed_seq`,
 and replaces the own op log (restarting at seq 1) with one snapshot op per memory row
 (tombstones and conflict copies included, keeping their version keys); peers apply them
-idempotently.
+idempotently. A process opened before it refuses to sync until restarted.
 
 **Pull:** list `ops/`, for each other machine list its segments, fetch those with
 `last_seq > applied_seq:<machine>` in order, decrypt, apply each op with the LWW rule

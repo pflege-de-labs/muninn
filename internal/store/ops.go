@@ -72,8 +72,7 @@ func (s *Store) UseRemote(ctx context.Context, url string) (reset bool, err erro
 	return reset, err
 }
 
-// Reidentify gives this database a new machine id and re-logs every row (tombstones and copies too) as a snapshot op.
-// Recovers a copied or restored database whose machine id another database already pushes under.
+// Reidentify (for copied/restored DBs) sets a new machine id and re-logs every row, tombstones and copies too, as a snapshot op.
 func (s *Store) Reidentify(ctx context.Context) error {
 	id := uuid.NewString()
 	err := s.withTx(ctx, func(tx *sql.Tx) error {

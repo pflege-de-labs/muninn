@@ -474,3 +474,31 @@ func TestNoKey(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+// A process that opened the store before `muninn reidentify` must not push under the old id.
+func TestStaleMachineIDRefused(t *testing.T) {
+	rd, id := t.TempDir(), newIdentity(t)
+	path := filepath.Join(t.TempDir(), "muninn.db")
+	a, sa := machineAt(t, path, rd, id)
+	create(t, a, "one")
+	sync(t, sa)
+	create(t, a, "two")
+	other, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	if err := other.Reidentify(ctx); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := sa.Remote.List(ctx, "ops/")
+	if _, err := sa.Sync(ctx); err == nil || !strings.Contains(err.Error(), "restart") {
+		t.Fatalf("want restart error, got %v", err)
+	}
+	if after, _ := sa.Remote.List(ctx, "ops/"); !slices.Equal(before, after) {
+		t.Fatalf("stale process pushed: %v", after)
+	}
+	if pending, _ := a.PendingOps(ctx, 0); len(pending) != 2 {
+		t.Fatalf("pending %d, want the 2 snapshot ops", len(pending))
+	}
+}
