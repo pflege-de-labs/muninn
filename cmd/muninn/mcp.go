@@ -7,6 +7,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/pflege-de-labs/muninn/internal/mcpserver"
+	"github.com/pflege-de-labs/muninn/internal/store"
 	"github.com/pflege-de-labs/muninn/internal/syncer"
 )
 
@@ -20,16 +21,7 @@ func (MCPCmd) Run(g *Globals, r *rt) error {
 	}
 	defer st.Close()
 
-	var sy *syncer.Syncer
-	if g.Remote != "" {
-		if sy, err = g.newSyncer(r, st); err != nil {
-			return err
-		}
-		if sy.Identity == nil {
-			log.Error("sync disabled", "err", syncer.ErrNoKey)
-			sy = nil
-		}
-	}
+	sy := g.mcpSyncer(r, st, log)
 
 	sctx, cancel := context.WithCancel(r.ctx)
 	done := make(chan struct{})
@@ -75,4 +67,21 @@ func syncOnce(ctx context.Context, log *slog.Logger, sy *syncer.Syncer) {
 	} else if !res.Skipped {
 		log.Info("synced", "pushed", res.Pushed, "pulled", res.Pulled, "conflicts", res.Conflicts)
 	}
+}
+
+// mcpSyncer returns nil when sync is off or unusable; sync problems must never stop tool serving.
+func (g *Globals) mcpSyncer(r *rt, st *store.Store, log *slog.Logger) *syncer.Syncer {
+	if g.Remote == "" {
+		return nil
+	}
+	sy, err := g.newSyncer(r, st)
+	if err != nil {
+		log.Error("sync disabled", "err", err)
+		return nil
+	}
+	if sy.Identity == nil {
+		log.Error("sync disabled", "err", syncer.ErrNoKey)
+		return nil
+	}
+	return sy
 }

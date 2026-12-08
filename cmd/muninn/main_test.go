@@ -1,6 +1,7 @@
 package main
 
 import (
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -179,5 +180,39 @@ func TestManAndCompletion(t *testing.T) {
 		if h.run("completion", sh) == "" {
 			t.Fatalf("empty %s", sh)
 		}
+	}
+}
+
+func TestOutsideRepoDefaultsGlobal(t *testing.T) {
+	h := newHome(t)
+	t.Chdir(t.TempDir())
+	h.run("add", "--title", "nogit", "--kind", "gotcha", "--applicability", "a", "--body", "quokka")
+	if !strings.Contains(h.run("list", "--scope", "global"), "nogit") {
+		t.Fatal("add outside a repo should be global")
+	}
+	h.run("add", "--project", "other", "--title", "scoped", "--kind", "gotcha", "--applicability", "a", "--body", "quokka")
+	out := h.run("search", "quokka")
+	if !strings.Contains(out, "nogit") || strings.Contains(out, "scoped") {
+		t.Fatalf("search outside a repo must be global only: %s", out)
+	}
+}
+
+func TestMCPSyncerFailuresAreNotFatal(t *testing.T) {
+	h := newHome(t)
+	h.run("init")
+	os.WriteFile(h.keyPath(), []byte("garbage\n"), 0o600)
+	for _, remote := range []string{"file://" + t.TempDir(), "bogus://x"} {
+		g, err := parseGlobals([]string{"mcp", "--remote", remote}, h.env)
+		if err != nil {
+			t.Fatal(err)
+		}
+		st, err := g.openStore()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if sy := g.mcpSyncer(&rt{ctx: t.Context()}, st, slog.New(slog.DiscardHandler)); sy != nil {
+			t.Fatalf("%s: want nil syncer", remote)
+		}
+		st.Close()
 	}
 }

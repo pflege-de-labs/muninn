@@ -12,7 +12,7 @@ import (
 
 	"github.com/pflege-de-labs/muninn/internal/memory"
 	"github.com/pflege-de-labs/muninn/internal/store"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 func (g *Globals) printJSON(r *rt, v any) error {
@@ -29,12 +29,12 @@ func line(m memory.Memory) string {
 	return fmt.Sprintf("%s  %-17s %s  [%s]", m.ID, m.Kind, m.Title, scope)
 }
 
-// scopes: nil searches every project; a project id adds the global (empty) scope.
+// scopes: current project plus global; outside a repo, global only.
 func (g *Globals) scopes(r *rt) []string {
 	if p := g.projectID(r); p != "" {
 		return []string{p, ""}
 	}
-	return nil
+	return []string{""}
 }
 
 type SearchCmd struct {
@@ -137,9 +137,7 @@ func (c *AddCmd) Run(g *Globals, r *rt) error {
 	}
 	proj := ""
 	if !c.Global {
-		if proj = g.projectID(r); proj == "" {
-			return errors.New("not in a git repository: pass --project or --global")
-		}
+		proj = g.projectID(r) // empty outside a repo: falls back to global
 	}
 	body := c.Body
 	if body == "" {
