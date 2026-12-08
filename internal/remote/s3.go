@@ -76,6 +76,7 @@ func (s *s3Store) Get(ctx context.Context, key string) ([]byte, error) {
 	return io.ReadAll(out.Body)
 }
 
+// shortcut: lists every key under prefix on each sync; upgrade to delimiter or start-after listing when remotes grow large.
 func (s *s3Store) List(ctx context.Context, prefix string) ([]string, error) {
 	root := ""
 	if s.prefix != "" {

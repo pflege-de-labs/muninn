@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -48,19 +49,25 @@ func (f *fileStore) Get(_ context.Context, key string) ([]byte, error) {
 	return b, nil
 }
 
+// shortcut: walks every key under the root on each sync; upgrade to per-machine listing when remotes grow large.
 func (f *fileStore) List(ctx context.Context, prefix string) ([]string, error) {
+	// WalkDir does not follow a symlinked root, so walk its target.
+	root, err := filepath.EvalSymlinks(f.root)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
 	var keys []string
-	err := filepath.WalkDir(f.root, func(p string, d fs.DirEntry, err error) error {
+	err = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
-			if os.IsNotExist(err) && p == f.root {
-				return filepath.SkipAll
-			}
 			return err
 		}
 		if d.IsDir() || strings.Contains(d.Name(), tmpMarker) {
 			return nil
 		}
-		rel, err := filepath.Rel(f.root, p)
+		rel, err := filepath.Rel(root, p)
 		if err != nil {
 			return err
 		}

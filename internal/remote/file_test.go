@@ -38,3 +38,32 @@ func TestOpenRejectsScheme(t *testing.T) {
 		t.Fatal("want error")
 	}
 }
+
+func TestFileSymlinkedRoot(t *testing.T) {
+	real := t.TempDir()
+	link := filepath.Join(t.TempDir(), "remote")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(context.Background(), "file://"+link, S3Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	remotetest.Run(t, s)
+}
+
+func TestFileMissingRootListsEmpty(t *testing.T) {
+	s, _ := Open(context.Background(), "file://"+filepath.Join(t.TempDir(), "nope"), S3Config{})
+	if got, err := s.List(context.Background(), "ops/"); err != nil || len(got) != 0 {
+		t.Fatalf("got %v, %v", got, err)
+	}
+}
+
+func TestOpenRejectsFileHost(t *testing.T) {
+	if _, err := Open(context.Background(), "file://Volumes/nas", S3Config{}); err == nil {
+		t.Fatal("want error for file URL with host")
+	}
+	if _, err := Open(context.Background(), "file://localhost/tmp/x", S3Config{}); err != nil {
+		t.Fatal(err)
+	}
+}

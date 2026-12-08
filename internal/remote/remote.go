@@ -32,8 +32,9 @@ func Open(ctx context.Context, rawURL string, cfg S3Config) (ObjectStore, error)
 	}
 	switch u.Scheme {
 	case "file":
-		if u.Path == "" {
-			return nil, fmt.Errorf("remote url %q: empty path", rawURL)
+		// file://Volumes/nas parses as host "Volumes"; silently using "/nas" would sync to the wrong place.
+		if u.Path == "" || (u.Host != "" && u.Host != "localhost") {
+			return nil, fmt.Errorf("remote url %q: want an absolute path, e.g. file:///Volumes/nas/muninn", rawURL)
 		}
 		return newFileStore(u.Path), nil
 	case "s3":
