@@ -1,0 +1,94 @@
+// Package memory defines the memory model shared by the store, sync and CLI layers.
+package memory
+
+import (
+	"errors"
+	"fmt"
+	"time"
+	"unicode/utf8"
+)
+
+type Kind string
+
+const (
+	KindWorkflow         Kind = "workflow"
+	KindCorrection       Kind = "correction"
+	KindDebuggingPattern Kind = "debugging_pattern"
+	KindGotcha           Kind = "gotcha"
+	KindConvention       Kind = "convention"
+)
+
+var kinds = []Kind{KindWorkflow, KindCorrection, KindDebuggingPattern, KindGotcha, KindConvention}
+
+type Status string
+
+const (
+	StatusApproved Status = "approved"
+	StatusConflict Status = "conflict"
+	// Reserved; not produced yet.
+	StatusCandidate Status = "candidate"
+	StatusRejected  Status = "rejected"
+)
+
+type Source string
+
+const (
+	SourceAgent Source = "agent"
+	SourceHuman Source = "human"
+	// Reserved for distillation; not produced yet.
+	SourceDistilled Source = "distilled"
+)
+
+type Memory struct {
+	ID            string
+	Project       string
+	Title         string
+	Body          string
+	Applicability string
+	Kind          Kind
+	Tags          []string
+	Source        Source
+	Status        Status
+	ConflictOf    string `json:",omitempty"`
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+	Version       int64 // HLC, unix nanos
+	BaseVersion   int64 // version this edit was made from, 0 on create
+	UpdatedBy     string
+	Deleted       bool
+}
+
+const (
+	maxTitleRunes = 200
+	maxBodyBytes  = 16384
+)
+
+// ParseKind returns an error listing valid kinds so CLI and MCP callers can show them.
+func ParseKind(s string) (Kind, error) {
+	for _, k := range kinds {
+		if string(k) == s {
+			return k, nil
+		}
+	}
+	return "", fmt.Errorf("invalid kind %q: want one of %v", s, kinds)
+}
+
+// Validate checks content fields only; tombstones carry no content and always pass.
+func (m Memory) Validate() error {
+	if m.Deleted {
+		return nil
+	}
+	if n := utf8.RuneCountInString(m.Title); n < 1 || n > maxTitleRunes {
+		return fmt.Errorf("title: must be 1-%d characters, got %d", maxTitleRunes, n)
+	}
+	if n := len(m.Body); n < 1 || n > maxBodyBytes {
+		return fmt.Errorf("body: must be 1-%d bytes, got %d", maxBodyBytes, n)
+	}
+	if m.Applicability == "" {
+		return errors.New("applicability: must not be empty")
+	}
+	if _, err := ParseKind(string(m.Kind)); err != nil {
+		return fmt.Errorf("kind: %w", err)
+	}
+	return nil
+}

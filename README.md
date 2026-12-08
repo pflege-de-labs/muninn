@@ -1,2 +1,134 @@
 # muninn
-Private shared memory for coding agents over MCP, local SQLite with optional age-encrypted sync via S3
+
+Private, shared memory for coding agents (Claude Code, Codex, Cursor, ...).
+
+Agents save and recall reusable lessons (workflows, corrections, debugging patterns,
+gotchas, conventions) through MCP, scoped per repository or global. Hosted memory
+services keep your agents' data on their servers; muninn keeps it in a local SQLite
+file and, optionally, syncs it between your machines through storage you own, encrypted
+client-side with [age](https://age-encryption.org) so the storage provider cannot read it.
+It makes no network calls except to the remote you configure.
+
+## Install
+
+```sh
+go install github.com/pflege-de-labs/muninn/cmd/muninn@latest
+muninn init
+```
+
+`muninn init` creates the config, the database and an age key, then prints the
+agent registration commands. macOS and Linux only. On additional machines, copy
+`age.key` from the first machine before their first sync (see below).
+
+## Agent setup
+
+```sh
+claude mcp add --scope user muninn -- muninn mcp     # Claude Code, all projects
+codex mcp add muninn -- muninn mcp                   # Codex
+```
+
+Cursor: add `{"mcpServers":{"muninn":{"command":"muninn","args":["mcp"]}}}` to `~/.cursor/mcp.json`.
+
+The server exposes `memory_search`, `memory_get`, `memory_save`, `memory_update` and
+`memory_delete`. The project is the normalized `origin` URL of the git repo in the
+working directory; outside a repo only global memories are used.
+
+## CLI
+
+| Command | Purpose |
+|---|---|
+| `muninn add --title --kind --applicability [--tag] [--global] [--body]` | Add a memory (body from stdin if omitted) |
+| `muninn search <terms...> [--limit]` | Full-text search |
+| `muninn list [--scope project\|global\|all] [--conflicts]` | List memories (`--conflicts`: all scopes unless `--scope` given) |
+| `muninn show <id>` / `edit <id>` / `rm <id>` | Inspect, edit in `$EDITOR`, delete |
+| `muninn sync` | Pull then push |
+| `muninn resolve <copy-id>` | Accept a conflict copy |
+| `muninn reidentify` | New machine id after copying or restoring the database |
+| `muninn man`, `muninn completion <shell>` | Man page, shell completions |
+
+Kinds: `workflow`, `correction`, `debugging_pattern`, `gotcha`, `convention`.
+Global flags: `--project` overrides the project id, `--json` for read commands.
+
+## Configuration
+
+`$XDG_CONFIG_HOME/muninn/config.yaml` (default `~/.config/muninn/`). Every key is also
+a flag, so keys are hyphenated.
+
+```yaml
+remote: s3://my-bucket/muninn     # or file:///Volumes/nas/muninn; omit = local only
+s3:
+  region: eu-central-1
+  endpoint: ""                    # MinIO, R2, ...
+  path-style: false
+  profile: ""
+sync-interval: 5m                 # background sync in `muninn mcp`
+```
+
+Files: `age.key` (0600) in the config dir; `muninn.db` and `sync.lock` in
+`$XDG_DATA_HOME/muninn/` (default `~/.local/share/muninn/`).
+
+## Sync between machines
+
+1. Use a private bucket (versioning is recommended) or a `file://` folder (NAS, Syncthing).
+2. Set `remote` in `config.yaml`; AWS credentials come from the standard chain.
+3. Copy `age.key` from the first machine to the same path on every other machine
+   before its first sync. Run `muninn init` there only after copying (it keeps an
+   existing key). The first sync stores the key's public half as `recipient` in the
+   remote; a machine with a different key is refused until you copy the right one,
+   also while `recipient` is missing but segments exist (e.g. folder sync still copying).
+4. Run `muninn sync`. `muninn mcp` also syncs at start, every `sync-interval` and on exit.
+
+Switching `remote` just works: the next sync pushes this machine's full log to the new
+remote.
+
+Scope the IAM policy to the prefix:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {"Effect": "Allow", "Action": ["s3:GetObject", "s3:PutObject"],
+     "Resource": "arn:aws:s3:::my-bucket/muninn/*"},
+    {"Effect": "Allow", "Action": "s3:ListBucket",
+     "Resource": "arn:aws:s3:::my-bucket",
+     "Condition": {"StringLike": {"s3:prefix": ["muninn/*"]}}}
+  ]
+}
+```
+
+## Conflicts
+
+Concurrent edits on two machines are never overwritten: the losing edit is kept as a
+conflict copy and excluded from search.
+
+1. `muninn list --conflicts` lists the copies (all scopes).
+2. `muninn show <id>` on the original shows its open conflicts. If a delete beat the
+   edit, the original is deleted and `show` reports it as not found; use the copy id
+   from `list --conflicts`.
+3. `muninn resolve <copy-id>` takes the copy's content; or `muninn edit` the original and `muninn rm` the copy.
+
+## Security and known limits
+
+- Keep `age.key` secret (mode 0600). Losing it makes the remote unreadable.
+- The local database is plaintext SQLite under the XDG data dir.
+- Do not let agents store secrets; the server instructions tell them not to.
+- `muninn rm` only tombstones. Old content stays in encrypted remote segments and in
+  old S3 object versions if versioning is on, readable only with the age key.
+  `muninn purge` is on the [roadmap](docs/roadmap.md).
+- Copying or restoring `muninn.db` onto another machine copies its machine id. Sync then
+  refuses to push ("machine id ... already used by other history"); run
+  `muninn reidentify` on the copy, then restart its `muninn mcp` processes.
+- If a machine with the wrong `age.key` ever claimed the remote (correct machines see
+  "age.key does not match this remote", "remote has data encrypted with a different
+  age.key" or "not pushing: ... copy age.key"): delete `<remote>/recipient`, run
+  `muninn sync` on a machine with the correct key, delete the `<remote>/ops/<machine-id>/`
+  folder its error names (unreadable with the correct key anyway), and sync again to
+  re-claim the remote. On the machine that had the wrong key: copy the correct
+  `age.key`, run `muninn reidentify` before its next sync, and restart its `muninn mcp`
+  processes; otherwise peers wait forever for its deleted ops. If it already synced,
+  delete its old `ops/<machine-id>/` folder again, then reidentify.
+
+## Design
+
+Decisions are recorded in [docs/adr](docs/adr); the full design is in
+[docs/superpowers/specs](docs/superpowers/specs/2026-12-08-muninn-design.md).
