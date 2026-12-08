@@ -21,17 +21,42 @@ var ctx = context.Background()
 
 func newMachine(t *testing.T, remoteDir string, id *age.X25519Identity) (*store.Store, *Syncer) {
 	t.Helper()
-	dir := t.TempDir()
-	st, err := store.Open(filepath.Join(dir, "muninn.db"))
+	return machineAt(t, filepath.Join(t.TempDir(), "muninn.db"), remoteDir, id)
+}
+
+func machineAt(t *testing.T, dbPath, remoteDir string, id *age.X25519Identity) (*store.Store, *Syncer) {
+	t.Helper()
+	st, err := store.Open(dbPath)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	rem, err := remote.Open(ctx, "file://"+remoteDir, remote.S3Config{})
+	s := &Syncer{Store: st, Identity: id, LockPath: filepath.Join(filepath.Dir(dbPath), "data", "sync.lock")}
+	useRemote(t, s, remoteDir)
+	return st, s
+}
+
+func useRemote(t *testing.T, s *Syncer, remoteDir string) {
+	t.Helper()
+	var err error
+	s.URL = "file://" + remoteDir
+	if s.Remote, err = remote.Open(ctx, s.URL, remote.S3Config{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func titles(t *testing.T, st *store.Store) []string {
+	t.Helper()
+	ms, err := st.List(ctx, store.ListFilter{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return st, &Syncer{Store: st, Remote: rem, Identity: id, LockPath: filepath.Join(dir, "data", "sync.lock")}
+	var out []string
+	for _, m := range ms {
+		out = append(out, m.Title)
+	}
+	slices.Sort(out)
+	return out
 }
 
 func sync(t *testing.T, s *Syncer) Result {
@@ -203,13 +228,47 @@ func TestOverlapDoesNotLowerApplied(t *testing.T) {
 	}
 }
 
+func TestWrongKeyRefused(t *testing.T) {
+	rd, idA := t.TempDir(), newIdentity(t)
+	a, sa := newMachine(t, rd, idA)
+	b, sb := newMachine(t, rd, newIdentity(t))
+	create(t, a, "one")
+	create(t, b, "mine")
+	sync(t, sa)
+	if got, _ := sa.Remote.Get(ctx, "recipient"); strings.TrimSpace(string(got)) != idA.Recipient().String() {
+		t.Fatalf("first sync did not claim the remote: %q", got)
+	}
+	_, err := sb.Sync(ctx)
+	if err == nil || !strings.Contains(err.Error(), "age.key does not match this remote") || !strings.Contains(err.Error(), idA.Recipient().String()) {
+		t.Fatalf("want key mismatch error, got %v", err)
+	}
+	if got := applied(t, b, a.MachineID()); got != 0 {
+		t.Fatalf("applied %d", got)
+	}
+	if pending, _ := b.PendingOps(ctx, 0); len(pending) != 1 {
+		t.Fatalf("B pushed or marked pushed: %d pending", len(pending))
+	}
+	if keys, _ := sb.Remote.List(ctx, "ops/"+b.MachineID()+"/"); len(keys) != 0 {
+		t.Fatalf("B segments %v", keys)
+	}
+	sb.Identity = idA
+	sync(t, sb)
+	sync(t, sa)
+	if want := []string{"mine", "one"}; !slices.Equal(titles(t, a), want) || !slices.Equal(state(t, a), state(t, b)) {
+		t.Fatalf("not converged:\n%v\n%v", state(t, a), state(t, b))
+	}
+}
+
+// Without the recipient object (e.g. not yet folder-synced) a wrong key still fails to decrypt and never advances.
 func TestPullWrongKeyDoesNotAdvance(t *testing.T) {
 	rd := t.TempDir()
 	a, sa := newMachine(t, rd, newIdentity(t))
 	b, sb := newMachine(t, rd, newIdentity(t))
 	create(t, a, "one")
-	create(t, b, "mine")
 	sync(t, sa)
+	if err := os.Remove(filepath.Join(rd, "recipient")); err != nil {
+		t.Fatal(err)
+	}
 	_, err := sb.Sync(ctx)
 	if err == nil || !strings.Contains(err.Error(), a.MachineID()) {
 		t.Fatalf("want error naming %s, got %v", a.MachineID(), err)
@@ -217,11 +276,107 @@ func TestPullWrongKeyDoesNotAdvance(t *testing.T) {
 	if got := applied(t, b, a.MachineID()); got != 0 {
 		t.Fatalf("applied %d", got)
 	}
-	if pending, _ := b.PendingOps(ctx, 0); len(pending) != 0 {
-		t.Fatalf("B did not push: %d pending", len(pending))
+}
+
+func TestCopiedDatabaseRefusedThenReidentified(t *testing.T) {
+	rd, id := t.TempDir(), newIdentity(t)
+	pathA := filepath.Join(t.TempDir(), "muninn.db")
+	a, sa := machineAt(t, pathA, rd, id)
+	create(t, a, "base")
+	sync(t, sa)
+	if err := a.Close(); err != nil {
+		t.Fatal(err)
 	}
-	if keys, _ := sb.Remote.List(ctx, "ops/"+b.MachineID()+"/"); len(keys) != 1 {
-		t.Fatalf("B segments %v", keys)
+	pathB := filepath.Join(t.TempDir(), "muninn.db")
+	data, err := os.ReadFile(pathA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(pathB, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a, sa = machineAt(t, pathA, rd, id)
+	b, sb := machineAt(t, pathB, rd, id)
+	if a.MachineID() != b.MachineID() {
+		t.Fatal("copy should share the machine id")
+	}
+	create(t, a, "from a")
+	create(t, b, "from b")
+	sync(t, sa)
+	_, err = sb.Sync(ctx)
+	want := "machine id " + b.MachineID() + " already used by other history (database copied or restored); run `muninn reidentify`"
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("want %q, got %v", want, err)
+	}
+	if pending, _ := b.PendingOps(ctx, 0); len(pending) != 1 {
+		t.Fatalf("refused push marked pushed: %d pending", len(pending))
+	}
+	if err := b.Reidentify(ctx); err != nil {
+		t.Fatal(err)
+	}
+	sync(t, sb)
+	sync(t, sa)
+	c, sc := newMachine(t, rd, id)
+	sync(t, sc)
+	all := []string{"base", "from a", "from b"}
+	for name, st := range map[string]*store.Store{"A": a, "B": b, "C": c} {
+		if got := titles(t, st); !slices.Equal(got, all) {
+			t.Errorf("%s has %v", name, got)
+		}
+		if n := conflictCount(t, st); n != 0 {
+			t.Errorf("%s has %d conflicts", name, n)
+		}
+	}
+}
+
+// Switching remotes re-pushes the whole log to the new one; switching back re-pushes identical ops without refusal.
+func TestSwitchRemote(t *testing.T) {
+	rd1, rd2, id := t.TempDir(), t.TempDir(), newIdentity(t)
+	a, sa := newMachine(t, rd1, id)
+	create(t, a, "one")
+	create(t, a, "two")
+	sync(t, sa)
+	useRemote(t, sa, rd2)
+	if r := sync(t, sa); r.Pushed != 2 {
+		t.Fatalf("new remote got %+v", r)
+	}
+	b, sb := newMachine(t, rd2, id)
+	sync(t, sb)
+	if got := titles(t, b); len(got) != 2 {
+		t.Fatalf("B on new remote has %v", got)
+	}
+	create(t, a, "three")
+	useRemote(t, sa, rd1)
+	if r := sync(t, sa); r.Pushed != 3 {
+		t.Fatalf("back on old remote got %+v", r)
+	}
+	c, sc := newMachine(t, rd1, id)
+	sync(t, sc)
+	if got := applied(t, c, a.MachineID()); got != 3 {
+		t.Fatalf("applied %d", got)
+	}
+}
+
+func TestPullRejectsSeqGap(t *testing.T) {
+	rd, id := t.TempDir(), newIdentity(t)
+	a, _ := newMachine(t, rd, id)
+	b, sb := newMachine(t, rd, id)
+	create(t, a, "one")
+	create(t, a, "two")
+	create(t, a, "three")
+	ops, _ := a.PendingOps(ctx, 0)
+	data, err := encodeSegment([]store.Op{ops[0], ops[2]}, id.Recipient())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sb.Remote.Put(ctx, SegmentKey(a.MachineID(), 1, 3), data); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sb.Sync(ctx); err == nil {
+		t.Fatal("want error for segment with a seq gap")
+	}
+	if got := applied(t, b, a.MachineID()); got != 0 {
+		t.Fatalf("applied %d", got)
 	}
 }
 

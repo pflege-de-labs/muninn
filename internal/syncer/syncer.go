@@ -6,19 +6,25 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"slices"
+	"strings"
 
 	"filippo.io/age"
 	"github.com/pflege-de-labs/muninn/internal/remote"
 	"github.com/pflege-de-labs/muninn/internal/store"
 )
 
-var ErrNoKey = errors.New("no age key: copy age.key from another machine or run `muninn init`")
+var ErrNoKey = errors.New("no age key: copy age.key from a machine that already syncs; run `muninn init` only on the first machine")
+
+// recipientKey holds the remote's age public key in plaintext so a machine with the wrong key stops before pushing.
+const recipientKey = "recipient"
 
 type Syncer struct {
 	Store    *store.Store
 	Remote   remote.ObjectStore
+	URL      string              // configured remote URL; a change rewinds pushed_seq
 	Identity *age.X25519Identity // nil → Sync returns ErrNoKey
 	LockPath string
 	Batch    int // ops per segment, default 500
@@ -35,7 +41,7 @@ type segment struct {
 	first, last int64
 }
 
-// Sync pulls, then pushes even if pulling failed, so local ops (and conflict copies just made) still go out.
+// Sync checks the remote's key, then pulls, then pushes even if pulling failed, so local ops (and conflict copies just made) still go out.
 func (s *Syncer) Sync(ctx context.Context) (Result, error) {
 	if s.Identity == nil {
 		return Result{}, ErrNoKey
@@ -48,9 +54,34 @@ func (s *Syncer) Sync(ctx context.Context) (Result, error) {
 		return Result{Skipped: true}, nil
 	}
 	defer f.Close()
+	if err := s.checkRecipient(ctx); err != nil {
+		return Result{}, err
+	}
+	if _, err := s.Store.UseRemote(ctx, s.URL); err != nil {
+		return Result{}, fmt.Errorf("record remote: %w", err)
+	}
 	var res Result
 	pullErr := s.pull(ctx, &res)
 	return res, errors.Join(pullErr, s.push(ctx, &res))
+}
+
+// checkRecipient lets the first machine claim the remote and refuses machines whose key cannot read it.
+func (s *Syncer) checkRecipient(ctx context.Context) error {
+	want := s.Identity.Recipient().String()
+	data, err := s.Remote.Get(ctx, recipientKey)
+	if errors.Is(err, fs.ErrNotExist) {
+		if err := s.Remote.Put(ctx, recipientKey, []byte(want+"\n")); err != nil {
+			return fmt.Errorf("claim remote: %w", err)
+		}
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read remote recipient: %w", err)
+	}
+	if got := strings.TrimSpace(string(data)); got != want {
+		return fmt.Errorf("age.key does not match this remote (remote expects %s); copy age.key from a machine that already syncs", got)
+	}
+	return nil
 }
 
 func (s *Syncer) pull(ctx context.Context, res *Result) error {
@@ -117,12 +148,12 @@ func (s *Syncer) fetch(ctx context.Context, sg segment) ([]store.Op, error) {
 	if err != nil {
 		return nil, fmt.Errorf("decode: %w", err)
 	}
-	if len(ops) == 0 || ops[0].Seq != sg.first || ops[len(ops)-1].Seq != sg.last {
+	if int64(len(ops)) != sg.last-sg.first+1 {
 		return nil, errors.New("segment content does not match its key")
 	}
-	for i := 1; i < len(ops); i++ {
-		if ops[i].Seq <= ops[i-1].Seq {
-			return nil, errors.New("segment ops out of order")
+	for i, o := range ops {
+		if o.Seq != sg.first+int64(i) {
+			return nil, errors.New("segment ops not contiguous")
 		}
 	}
 	return ops, nil
@@ -143,6 +174,9 @@ func (s *Syncer) push(ctx context.Context, res *Result) error {
 		if len(ops) == 0 {
 			return nil
 		}
+		if err := s.checkOwnHistory(ctx, own, ops); err != nil {
+			return err
+		}
 		last := ops[len(ops)-1].Seq
 		key := SegmentKey(own, ops[0].Seq, last)
 		data, err := encodeSegment(ops, s.Identity.Recipient())
@@ -157,4 +191,38 @@ func (s *Syncer) push(ctx context.Context, res *Result) error {
 		}
 		res.Pushed += len(ops)
 	}
+}
+
+// checkOwnHistory refuses to overwrite own segments that hold different ops, i.e. another database pushes under this id.
+// Re-pushing identical ops (crash before MarkPushed, remote switched back) passes.
+func (s *Syncer) checkOwnHistory(ctx context.Context, own string, ops []store.Op) error {
+	keys, err := s.Remote.List(ctx, "ops/"+own+"/")
+	if err != nil {
+		return fmt.Errorf("push: list own segments: %w", err)
+	}
+	first, last := ops[0].Seq, ops[len(ops)-1].Seq
+	bySeq := make(map[int64]store.Op, len(ops))
+	for _, o := range ops {
+		bySeq[o.Seq] = o
+	}
+	for _, k := range keys {
+		_, f, l, ok := ParseSegmentKey(k)
+		if !ok || l < first || f > last {
+			continue
+		}
+		// Fail closed: an unreadable own segment might hold history we would overwrite.
+		remoteOps, err := s.fetch(ctx, segment{k, f, l})
+		if err != nil {
+			return fmt.Errorf("push: check own segment %s: %w", k, err)
+		}
+		for _, r := range remoteOps {
+			if r.Seq < first || r.Seq > last {
+				continue
+			}
+			if o, ok := bySeq[r.Seq]; !ok || o.Memory.ID != r.Memory.ID || o.Memory.Version != r.Memory.Version {
+				return fmt.Errorf("machine id %s already used by other history (database copied or restored); run `muninn reidentify`", own)
+			}
+		}
+	}
+	return nil
 }

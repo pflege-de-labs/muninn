@@ -47,7 +47,7 @@ func (g *Globals) newSyncer(r *rt, st *store.Store) (*syncer.Syncer, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &syncer.Syncer{Store: st, Remote: rem, Identity: id, LockPath: filepath.Join(g.DataDir, "sync.lock")}, nil
+	return &syncer.Syncer{Store: st, Remote: rem, URL: g.Remote, Identity: id, LockPath: filepath.Join(g.DataDir, "sync.lock")}, nil
 }
 
 func (SyncCmd) Run(g *Globals, r *rt) error {
