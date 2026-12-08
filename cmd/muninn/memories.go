@@ -62,8 +62,8 @@ func (c *SearchCmd) Run(g *Globals, r *rt) error {
 }
 
 type ListCmd struct {
-	Scope     string `default:"project" enum:"project,global,all" help:"project, global or all."`
-	Conflicts bool   `help:"Only open conflict copies."`
+	Scope     *string `enum:"project,global,all" help:"project (default), global or all; all by default with --conflicts."`
+	Conflicts bool    `help:"Only open conflict copies."`
 }
 
 func (c *ListCmd) Run(g *Globals, r *rt) error {
@@ -73,7 +73,14 @@ func (c *ListCmd) Run(g *Globals, r *rt) error {
 	}
 	defer st.Close()
 	f := store.ListFilter{Conflicts: c.Conflicts}
-	switch c.Scope {
+	scope := "project"
+	if c.Conflicts {
+		scope = "all" // conflicts need the user's attention wherever they are
+	}
+	if c.Scope != nil {
+		scope = *c.Scope
+	}
+	switch scope {
 	case "project":
 		f.Projects = []string{g.projectID(r)} // outside a repo this lists global memories
 	case "global":
@@ -279,7 +286,11 @@ func (c *EditCmd) Run(g *Globals, r *rt) error {
 		kind, err = memory.ParseKind(fm.Kind)
 	}
 	if err == nil {
-		_, err = st.Update(r.ctx, m.ID, store.Patch{Title: &fm.Title, Body: &body, Applicability: &fm.Applicability, Kind: &kind, Tags: &fm.Tags})
+		_, err = st.Update(r.ctx, m.ID, store.Patch{Title: &fm.Title, Body: &body, Applicability: &fm.Applicability, Kind: &kind,
+			Tags: &fm.Tags, IfVersion: m.Version})
+	}
+	if errors.Is(err, store.ErrStale) {
+		err = errors.New("memory changed meanwhile; re-run edit")
 	}
 	if err != nil {
 		fmt.Fprintf(r.err, "edit not saved, draft kept at %s\n", path)

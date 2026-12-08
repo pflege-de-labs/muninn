@@ -1,12 +1,48 @@
 package main
 
 import (
+	"context"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/pflege-de-labs/muninn/internal/store"
 )
+
+// With MUNINN_TEST_EDITOR=<db>|<id> the test binary acts as $EDITOR that races a concurrent update against the user's edit.
+func TestMain(m *testing.M) {
+	if spec := os.Getenv("MUNINN_TEST_EDITOR"); spec != "" {
+		db, id, _ := strings.Cut(spec, "|")
+		if err := racingEditor(db, id, os.Args[len(os.Args)-1]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
+
+func racingEditor(db, id, draft string) error {
+	st, err := store.Open(db)
+	if err != nil {
+		return err
+	}
+	title := "synced meanwhile"
+	if _, err := st.Update(context.Background(), id, store.Patch{Title: &title}); err != nil {
+		return err
+	}
+	st.Close()
+	b, err := os.ReadFile(draft)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(draft, []byte(strings.Replace(string(b), "title: old", "title: mine", 1)), 0o600)
+}
+
+func (h *home) dbPath() string { return filepath.Join(h.root, "data", "muninn", "muninn.db") }
 
 type home struct {
 	t    *testing.T
@@ -44,7 +80,7 @@ func TestInitCreatesKeyAndConfig(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(h.root, "config", "muninn", "config.yaml")); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out, "claude mcp add muninn -- muninn mcp") {
+	if !strings.Contains(out, "claude mcp add --scope user muninn -- muninn mcp") {
 		t.Fatalf("missing next steps: %s", out)
 	}
 	k1, _ := os.ReadFile(h.keyPath())
@@ -214,5 +250,79 @@ func TestMCPSyncerFailuresAreNotFatal(t *testing.T) {
 			t.Fatalf("%s: want nil syncer", remote)
 		}
 		st.Close()
+	}
+}
+
+func TestEditStaleKeepsDraft(t *testing.T) {
+	h := newHome(t)
+	id := strings.TrimSpace(h.run("add", "--global", "--title", "old", "--kind", "gotcha", "--applicability", "a", "--body", "b"))
+	t.Setenv("MUNINN_TEST_EDITOR", h.dbPath()+"|"+id)
+	h.env["EDITOR"] = os.Args[0]
+	_, errOut, err := run([]string{"edit", id}, h.env)
+	if err == nil || !strings.Contains(err.Error(), "memory changed meanwhile; re-run edit") {
+		t.Fatalf("want stale error, got %v (stderr %s)", err, errOut)
+	}
+	_, draft, ok := strings.Cut(strings.TrimSpace(errOut), "draft kept at ")
+	if !ok {
+		t.Fatalf("no draft path: %s", errOut)
+	}
+	defer os.Remove(draft)
+	if b, err := os.ReadFile(draft); err != nil || !strings.Contains(string(b), "title: mine") {
+		t.Fatalf("draft lost: %s %v", b, err)
+	}
+	if s := h.run("show", id); !strings.Contains(s, "synced meanwhile") {
+		t.Fatalf("concurrent update overwritten: %s", s)
+	}
+}
+
+func TestReidentify(t *testing.T) {
+	h := newHome(t)
+	first := h.run("reidentify")
+	second := h.run("reidentify")
+	var a, b, b2, c string
+	if _, err := fmt.Sscanf(first, "machine id %s -> %s", &a, &b); err != nil {
+		t.Fatalf("%q: %v", first, err)
+	}
+	if _, err := fmt.Sscanf(second, "machine id %s -> %s", &b2, &c); err != nil {
+		t.Fatalf("%q: %v", second, err)
+	}
+	if a == b || b != b2 || b == c {
+		t.Fatalf("ids %s %s %s %s", a, b, b2, c)
+	}
+}
+
+func TestListConflictsDefaultsToAllScopes(t *testing.T) {
+	h := newHome(t)
+	h.run("add", "--project", "p1", "--title", "orig", "--kind", "gotcha", "--applicability", "a", "--body", "b")
+	st, err := store.Open(h.dbPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ms, _ := st.List(context.Background(), store.ListFilter{})
+	m := ms[0]
+	m.Version, m.UpdatedBy, m.BaseVersion, m.Title = m.Version+1, "other", 0, "remote edit"
+	if _, err := st.ApplyRemote(context.Background(), "other", 1, []store.Op{{Seq: 1, Memory: m}}); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	if out := h.run("list", "--conflicts", "--project", "p2"); !strings.Contains(out, "orig") {
+		t.Fatalf("conflict in another project not listed: %q", out)
+	}
+	if out := h.run("list", "--conflicts", "--scope", "project", "--project", "p2"); strings.Contains(out, "orig") {
+		t.Fatalf("explicit scope ignored: %q", out)
+	}
+}
+
+func TestSyncPrintsCountsOnError(t *testing.T) {
+	h := newHome(t)
+	h.run("init")
+	rd := t.TempDir()
+	h.run("add", "--global", "--title", "t", "--kind", "gotcha", "--applicability", "a", "--body", "b")
+	bad := filepath.Join(rd, "ops", "other", fmt.Sprintf("%020d-%020d.jsonl.gz.age", 1, 1))
+	os.MkdirAll(filepath.Dir(bad), 0o755)
+	os.WriteFile(bad, []byte("garbage"), 0o644)
+	out, _, err := run([]string{"sync", "--remote", "file://" + rd}, h.env)
+	if err == nil || !strings.Contains(out, "pushed 1") {
+		t.Fatalf("want counts and error, got %q, %v", out, err)
 	}
 }

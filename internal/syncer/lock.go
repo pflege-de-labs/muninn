@@ -7,8 +7,8 @@ import (
 	"syscall"
 )
 
-// tryLock returns a nil file when another process holds the lock; closing the file releases it.
-func tryLock(path string) (*os.File, error) {
+// TryLock returns a nil file when another process holds the lock; closing the file releases it.
+func TryLock(path string) (*os.File, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, err
 	}

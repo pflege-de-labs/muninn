@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/alecthomas/kong"
@@ -43,6 +44,7 @@ type CLI struct {
 	Edit       EditCmd       `cmd:"" help:"Edit a memory in $EDITOR."`
 	Rm         RmCmd         `cmd:"" help:"Delete a memory."`
 	Resolve    ResolveCmd    `cmd:"" help:"Accept a conflict copy as the new version."`
+	Reidentify ReidentifyCmd `cmd:"" help:"Give this database a new machine id (after copying or restoring it)."`
 	Man        ManCmd        `cmd:"" help:"Print the man page."`
 	Completion CompletionCmd `cmd:"" help:"Print a shell completion script."`
 }
@@ -117,7 +119,7 @@ func execute(ctx context.Context, args []string, env func(string) string, in io.
 }
 
 func main() {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	env := os.Getenv
 	if err := execute(ctx, os.Args[1:], env, os.Stdin, os.Stdout, os.Stderr); err != nil {

@@ -46,7 +46,7 @@ func (s *Syncer) Sync(ctx context.Context) (Result, error) {
 	if s.Identity == nil {
 		return Result{}, ErrNoKey
 	}
-	f, err := tryLock(s.LockPath)
+	f, err := TryLock(s.LockPath)
 	if err != nil {
 		return Result{}, fmt.Errorf("sync lock: %w", err)
 	}

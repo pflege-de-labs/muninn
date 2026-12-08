@@ -65,13 +65,36 @@ func (SyncCmd) Run(g *Globals, r *rt) error {
 		return err
 	}
 	res, err := sy.Sync(r.ctx)
-	if err != nil {
-		return err
-	}
 	if res.Skipped {
 		fmt.Fprintln(r.out, "sync skipped: another sync is running")
 		return nil
 	}
+	// Counts first: a failed pull still pushes, and the user should see that.
 	fmt.Fprintf(r.out, "pushed %d, pulled %d, conflicts %d\n", res.Pushed, res.Pulled, res.Conflicts)
+	return err
+}
+
+type ReidentifyCmd struct{}
+
+func (ReidentifyCmd) Run(g *Globals, r *rt) error {
+	st, err := g.openStore()
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	// Under the sync lock: a push finishing after the reset would mark the new log as pushed.
+	f, err := syncer.TryLock(filepath.Join(g.DataDir, "sync.lock"))
+	if err != nil {
+		return err
+	}
+	if f == nil {
+		return errors.New("a sync is running; retry when it is done")
+	}
+	defer f.Close()
+	old := st.MachineID()
+	if err := st.Reidentify(r.ctx); err != nil {
+		return err
+	}
+	fmt.Fprintf(r.out, "machine id %s -> %s\nrestart running `muninn mcp` processes; the next sync pushes all memories again\n", old, st.MachineID())
 	return nil
 }

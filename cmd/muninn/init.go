@@ -51,9 +51,9 @@ func (InitCmd) Run(g *Globals, r *rt) error {
 		return err
 	}
 	fmt.Fprintf(r.out, "config: %s\ndatabase: %s\n\n", cfg, filepath.Join(g.DataDir, "muninn.db"))
-	fmt.Fprintf(r.out, "To sync, copy %s to the same path on your other machines.\n\n", g.KeyFile)
+	fmt.Fprintf(r.out, "To sync, copy %s to the same path on your other machines before their first sync.\n\n", g.KeyFile)
 	fmt.Fprint(r.out, `Register with your agent:
-  claude mcp add muninn -- muninn mcp
+  claude mcp add --scope user muninn -- muninn mcp
   codex mcp add muninn -- muninn mcp
   Cursor: add {"mcpServers":{"muninn":{"command":"muninn","args":["mcp"]}}} to ~/.cursor/mcp.json
 `)
