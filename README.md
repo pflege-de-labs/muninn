@@ -118,11 +118,15 @@ conflict copy and excluded from search.
 - Copying or restoring `muninn.db` onto another machine copies its machine id. Sync then
   refuses to push ("machine id ... already used by other history"); run
   `muninn reidentify` on the copy, then restart its `muninn mcp` processes.
-- If a machine with the wrong `age.key` ever claimed the remote ("age.key does not
-  match this remote" on correct machines): delete `<remote>/recipient`, run
+- If a machine with the wrong `age.key` ever claimed the remote (correct machines see
+  "age.key does not match this remote", "remote has data encrypted with a different
+  age.key" or "not pushing: ... copy age.key"): delete `<remote>/recipient`, run
   `muninn sync` on a machine with the correct key, delete the `<remote>/ops/<machine-id>/`
   folder its error names (unreadable with the correct key anyway), and sync again to
-  re-claim the remote.
+  re-claim the remote. On the machine that had the wrong key: copy the correct
+  `age.key`, run `muninn reidentify` before its next sync, and restart its `muninn mcp`
+  processes; otherwise peers wait forever for its deleted ops. If it already synced,
+  delete its old `ops/<machine-id>/` folder again, then reidentify.
 
 ## Design
 

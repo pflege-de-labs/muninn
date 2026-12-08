@@ -34,7 +34,10 @@ none); a segment it cannot decrypt during pull also stops its push.
 * Bad: key distribution is manual.
 * Bad: if a wrong key ever claims the remote, recovery is manual: delete
   `<remote>/recipient`, sync from a machine with the correct key, delete the
-  `ops/<machine-id>/` folder that sync names, and sync again.
+  `ops/<machine-id>/` folder that sync names, and sync again. The wrong-key machine then
+  needs the correct `age.key` and `muninn reidentify` before its next sync (if it
+  already synced: delete its old folder again, then reidentify), else peers wait
+  forever for its deleted ops.
 * Bad: the local DB stays plaintext, and `rm` leaves content in old encrypted segments
   until `muninn purge` exists.
 
