@@ -1,0 +1,293 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"strings"
+
+	"github.com/pflege-de-labs/muninn/internal/memory"
+	"github.com/pflege-de-labs/muninn/internal/store"
+	"gopkg.in/yaml.v3"
+)
+
+func (g *Globals) printJSON(r *rt, v any) error {
+	enc := json.NewEncoder(r.out)
+	enc.SetIndent("", "  ")
+	return enc.Encode(v)
+}
+
+func line(m memory.Memory) string {
+	scope := m.Project
+	if scope == "" {
+		scope = "global"
+	}
+	return fmt.Sprintf("%s  %-17s %s  [%s]", m.ID, m.Kind, m.Title, scope)
+}
+
+// scopes: nil searches every project; a project id adds the global (empty) scope.
+func (g *Globals) scopes(r *rt) []string {
+	if p := g.projectID(r); p != "" {
+		return []string{p, ""}
+	}
+	return nil
+}
+
+type SearchCmd struct {
+	Terms []string `arg:"" help:"Search terms."`
+	Limit int      `default:"5" help:"Max results (50)."`
+}
+
+func (c *SearchCmd) Run(g *Globals, r *rt) error {
+	st, err := g.openStore()
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	hits, err := st.Search(r.ctx, store.SearchQuery{Text: strings.Join(c.Terms, " "), Projects: g.scopes(r), Limit: c.Limit})
+	if err != nil {
+		return err
+	}
+	if g.JSON {
+		return g.printJSON(r, hits)
+	}
+	for _, h := range hits {
+		fmt.Fprintf(r.out, "%s\n    %s\n", line(h.Memory), h.Snippet)
+	}
+	return nil
+}
+
+type ListCmd struct {
+	Scope     string `default:"project" enum:"project,global,all" help:"project, global or all."`
+	Conflicts bool   `help:"Only open conflict copies."`
+}
+
+func (c *ListCmd) Run(g *Globals, r *rt) error {
+	st, err := g.openStore()
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	f := store.ListFilter{Conflicts: c.Conflicts}
+	switch c.Scope {
+	case "project":
+		f.Projects = []string{g.projectID(r)} // outside a repo this lists global memories
+	case "global":
+		f.Projects = []string{""}
+	}
+	ms, err := st.List(r.ctx, f)
+	if err != nil {
+		return err
+	}
+	if g.JSON {
+		return g.printJSON(r, ms)
+	}
+	for _, m := range ms {
+		fmt.Fprintln(r.out, line(m))
+	}
+	return nil
+}
+
+type ShowCmd struct {
+	ID string `arg:""`
+}
+
+func (c *ShowCmd) Run(g *Globals, r *rt) error {
+	st, err := g.openStore()
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	m, err := st.Get(r.ctx, c.ID)
+	if err != nil {
+		return err
+	}
+	conflicts, err := st.List(r.ctx, store.ListFilter{ConflictOf: m.ID})
+	if err != nil {
+		return err
+	}
+	if g.JSON {
+		return g.printJSON(r, map[string]any{"memory": m, "conflicts": conflicts})
+	}
+	fmt.Fprintf(r.out, "%s\napplicability: %s\ntags: %s\nsource: %s  status: %s  updated: %s\n\n%s\n",
+		line(m), m.Applicability, strings.Join(m.Tags, ", "), m.Source, m.Status, m.UpdatedAt.Format("2006-01-02 15:04"), m.Body)
+	for _, c := range conflicts {
+		fmt.Fprintf(r.out, "\nOPEN CONFLICT %s (resolve with `muninn resolve %s`)\n%s\n", c.ID, c.ID, c.Body)
+	}
+	return nil
+}
+
+type AddCmd struct {
+	Title         string   `required:""`
+	Kind          string   `required:"" help:"workflow, correction, debugging_pattern, gotcha or convention."`
+	Applicability string   `required:"" help:"When this memory applies."`
+	Tag           []string `help:"Tag (repeatable)."`
+	Global        bool     `help:"Not tied to the current project."`
+	Body          string   `help:"Body; read from stdin if omitted."`
+}
+
+func (c *AddCmd) Run(g *Globals, r *rt) error {
+	kind, err := memory.ParseKind(c.Kind)
+	if err != nil {
+		return err
+	}
+	proj := ""
+	if !c.Global {
+		if proj = g.projectID(r); proj == "" {
+			return errors.New("not in a git repository: pass --project or --global")
+		}
+	}
+	body := c.Body
+	if body == "" {
+		b, err := io.ReadAll(r.in)
+		if err != nil {
+			return err
+		}
+		body = strings.TrimSpace(string(b))
+	}
+	st, err := g.openStore()
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	m, err := st.Create(r.ctx, store.NewMemory{Project: proj, Title: c.Title, Body: body, Applicability: c.Applicability,
+		Kind: kind, Tags: c.Tag, Source: memory.SourceHuman})
+	if err != nil {
+		return err
+	}
+	fmt.Fprintln(r.out, m.ID)
+	return nil
+}
+
+type RmCmd struct {
+	ID string `arg:""`
+}
+
+func (c *RmCmd) Run(g *Globals, r *rt) error {
+	st, err := g.openStore()
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	return st.Delete(r.ctx, c.ID)
+}
+
+type ResolveCmd struct {
+	CopyID string `arg:"" help:"Conflict copy id."`
+}
+
+func (c *ResolveCmd) Run(g *Globals, r *rt) error {
+	st, err := g.openStore()
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	m, err := st.Resolve(r.ctx, c.CopyID)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(r.out, "resolved: %s now has the copy's content\n", m.ID)
+	return nil
+}
+
+type EditCmd struct {
+	ID string `arg:""`
+}
+
+type frontMatter struct {
+	Title         string   `yaml:"title"`
+	Kind          string   `yaml:"kind"`
+	Applicability string   `yaml:"applicability"`
+	Tags          []string `yaml:"tags"`
+}
+
+func renderEdit(m memory.Memory) ([]byte, error) {
+	fm, err := yaml.Marshal(frontMatter{m.Title, string(m.Kind), m.Applicability, m.Tags})
+	if err != nil {
+		return nil, err
+	}
+	return []byte("---\n" + string(fm) + "---\n" + m.Body + "\n"), nil
+}
+
+func parseEdit(b []byte) (frontMatter, string, error) {
+	var fm frontMatter
+	rest, ok := strings.CutPrefix(string(b), "---\n")
+	if !ok {
+		return fm, "", errors.New("missing front matter: file must start with ---")
+	}
+	head, body, ok := strings.Cut(rest, "\n---\n")
+	if !ok {
+		head, ok = strings.CutSuffix(rest, "\n---")
+		if !ok && !strings.HasPrefix(rest, "---\n") {
+			return fm, "", errors.New("unterminated front matter: missing closing ---")
+		}
+	}
+	dec := yaml.NewDecoder(bytes.NewReader([]byte(head)))
+	dec.KnownFields(true)
+	if err := dec.Decode(&fm); err != nil && !errors.Is(err, io.EOF) {
+		return fm, "", err
+	}
+	return fm, strings.TrimSpace(body), nil
+}
+
+func (c *EditCmd) Run(g *Globals, r *rt) error {
+	st, err := g.openStore()
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	m, err := st.Get(r.ctx, c.ID)
+	if err != nil {
+		return err
+	}
+	orig, err := renderEdit(m)
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp("", "muninn-*.md")
+	if err != nil {
+		return err
+	}
+	tmp.Close()
+	path := tmp.Name()
+	if err := os.WriteFile(path, orig, 0o600); err != nil {
+		return err
+	}
+	editor := r.env("EDITOR")
+	if editor == "" {
+		editor = "vi"
+	}
+	cmd := exec.CommandContext(r.ctx, "sh", "-c", editor+` "$@"`, "sh", path)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, r.err, r.err
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("editor: %w (draft kept at %s)", err, path)
+	}
+	edited, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	if bytes.Equal(edited, orig) {
+		os.Remove(path)
+		fmt.Fprintln(r.out, "no changes")
+		return nil
+	}
+	fm, body, err := parseEdit(edited)
+	var kind memory.Kind
+	if err == nil {
+		kind, err = memory.ParseKind(fm.Kind)
+	}
+	if err == nil {
+		_, err = st.Update(r.ctx, m.ID, store.Patch{Title: &fm.Title, Body: &body, Applicability: &fm.Applicability, Kind: &kind, Tags: &fm.Tags})
+	}
+	if err != nil {
+		fmt.Fprintf(r.err, "edit not saved, draft kept at %s\n", path)
+		return err
+	}
+	os.Remove(path)
+	fmt.Fprintf(r.out, "updated %s\n", m.ID)
+	return nil
+}

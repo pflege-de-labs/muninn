@@ -1,0 +1,77 @@
+package main
+
+import (
+	"bufio"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"filippo.io/age"
+	"github.com/pflege-de-labs/muninn/internal/remote"
+	"github.com/pflege-de-labs/muninn/internal/store"
+	"github.com/pflege-de-labs/muninn/internal/syncer"
+)
+
+type SyncCmd struct{}
+
+// loadIdentity returns nil, nil for a missing key so the syncer reports ErrNoKey.
+func loadIdentity(path string) (*age.X25519Identity, error) {
+	f, err := os.Open(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		return age.ParseX25519Identity(line)
+	}
+	return nil, fmt.Errorf("%s: no identity found", path)
+}
+
+func (g *Globals) newSyncer(r *rt, st *store.Store) (*syncer.Syncer, error) {
+	rem, err := remote.Open(r.ctx, g.Remote, g.S3)
+	if err != nil {
+		return nil, err
+	}
+	id, err := loadIdentity(g.KeyFile)
+	if err != nil {
+		return nil, err
+	}
+	return &syncer.Syncer{Store: st, Remote: rem, Identity: id, LockPath: filepath.Join(g.DataDir, "sync.lock")}, nil
+}
+
+func (SyncCmd) Run(g *Globals, r *rt) error {
+	if g.Remote == "" {
+		fmt.Fprintln(r.out, "no remote configured")
+		return nil
+	}
+	st, err := g.openStore()
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	sy, err := g.newSyncer(r, st)
+	if err != nil {
+		return err
+	}
+	res, err := sy.Sync(r.ctx)
+	if err != nil {
+		return err
+	}
+	if res.Skipped {
+		fmt.Fprintln(r.out, "sync skipped: another sync is running")
+		return nil
+	}
+	fmt.Fprintf(r.out, "pushed %d, pulled %d, conflicts %d\n", res.Pushed, res.Pulled, res.Conflicts)
+	return nil
+}
