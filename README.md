@@ -51,7 +51,8 @@ Claude Code, `~/.claude/settings.json`:
 ```
 
 Codex: add a `SessionStart` hook running `muninn hook session-start` to `~/.codex/hooks.json`
-(the stop reminder reads Claude Code transcripts only).
+(the stop reminder reads Claude Code transcripts only). Based on the Codex hooks docs; not yet
+tested with Codex.
 
 Both hooks read the local database only and never fail the session. Memories pulled by
 `muninn mcp`'s startup sync show up from the next session. Each stop reminder costs one
