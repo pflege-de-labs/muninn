@@ -44,6 +44,7 @@ func (s *Store) Search(ctx context.Context, q SearchQuery) ([]Hit, error) {
 }
 
 func (s *Store) search(ctx context.Context, match string, q SearchQuery, limit int) ([]Hit, error) {
+	// #nosec G202 -- mcols is a constant column list; all values are bound via ?
 	sql := `SELECT ` + mcols + `, snippet(memories_fts, 1, '', '', '...', 16)
 		FROM memories_fts JOIN memories m ON m.rowid = memories_fts.rowid
 		WHERE memories_fts MATCH ? AND m.deleted=0 AND m.status='approved'`

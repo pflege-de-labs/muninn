@@ -48,6 +48,7 @@ func Detect(ctx context.Context, dir string) string {
 }
 
 func gitOutput(ctx context.Context, dir string, args ...string) string {
+	// #nosec G204 -- fixed git binary; args come from callers inside this package
 	out, err := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...).Output()
 	if err != nil {
 		return ""

@@ -212,6 +212,7 @@ func (s *Store) List(ctx context.Context, f ListFilter) ([]memory.Memory, error)
 		args = append(args, f.ConflictOf)
 	}
 	if f.Projects != nil {
+		// #nosec G202 -- only a count of ? placeholders is concatenated; values are bound
 		q += ` AND project IN (?` + strings.Repeat(",?", max(len(f.Projects)-1, 0)) + `)`
 		for _, p := range f.Projects {
 			args = append(args, p)

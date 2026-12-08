@@ -35,7 +35,9 @@ func (InitCmd) Run(g *Globals, r *rt) error {
 	if err != nil {
 		return err
 	}
-	st.Close()
+	if err := st.Close(); err != nil {
+		return err
+	}
 
 	id, err := age.GenerateX25519Identity()
 	if err != nil {
@@ -62,12 +64,12 @@ func (InitCmd) Run(g *Globals, r *rt) error {
 
 // writeNew fails with os.ErrExist rather than overwrite, so the key can never be clobbered.
 func writeNew(path string, data []byte, mode os.FileMode) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode) // #nosec G304 -- path is under the user config dir
 	if err != nil {
 		return err
 	}
 	if _, err := f.Write(data); err != nil {
-		f.Close()
+		_ = f.Close()
 		return err
 	}
 	return f.Close()

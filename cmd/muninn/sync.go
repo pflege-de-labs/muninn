@@ -19,7 +19,7 @@ type SyncCmd struct{}
 
 // loadIdentity returns nil, nil for a missing key so the syncer reports ErrNoKey.
 func loadIdentity(path string) (*age.X25519Identity, error) {
-	f, err := os.Open(path)
+	f, err := os.Open(path) // #nosec G304 -- path is the user's own age key location
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}

@@ -94,12 +94,12 @@ func (s *Store) Reidentify(ctx context.Context) error {
 		for rows.Next() {
 			m, err := scan(rows)
 			if err != nil {
-				rows.Close()
+				_ = rows.Close()
 				return err
 			}
 			all = append(all, m)
 		}
-		rows.Close()
+		_ = rows.Close() // rows.Err below reports iteration failures
 		if err := rows.Err(); err != nil {
 			return err
 		}

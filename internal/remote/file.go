@@ -23,7 +23,7 @@ func (f *fileStore) path(key string) string { return filepath.Join(f.root, filep
 
 func (f *fileStore) Put(_ context.Context, key string, data []byte) error {
 	p := f.path(key)
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 		return err
 	}
 	var r [8]byte
@@ -31,11 +31,11 @@ func (f *fileStore) Put(_ context.Context, key string, data []byte) error {
 		return err
 	}
 	tmp := p + tmpMarker + hex.EncodeToString(r[:])
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
 		return err
 	}
 	if err := os.Rename(tmp, p); err != nil {
-		os.Remove(tmp)
+		_ = os.Remove(tmp)
 		return err
 	}
 	return nil

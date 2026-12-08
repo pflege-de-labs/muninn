@@ -257,7 +257,9 @@ func (c *EditCmd) Run(g *Globals, r *rt) error {
 	if err != nil {
 		return err
 	}
-	tmp.Close()
+	if err := tmp.Close(); err != nil {
+		return err
+	}
 	path := tmp.Name()
 	if err := os.WriteFile(path, orig, 0o600); err != nil {
 		return err
@@ -266,17 +268,18 @@ func (c *EditCmd) Run(g *Globals, r *rt) error {
 	if editor == "" {
 		editor = "vi"
 	}
+	// #nosec G204 -- running the user's own $EDITOR is the feature
 	cmd := exec.CommandContext(r.ctx, "sh", "-c", editor+` "$@"`, "sh", path)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, r.err, r.err
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("editor: %w (draft kept at %s)", err, path)
 	}
-	edited, err := os.ReadFile(path)
+	edited, err := os.ReadFile(path) // #nosec G304 -- path is the temp file created above
 	if err != nil {
 		return err
 	}
 	if bytes.Equal(edited, orig) {
-		os.Remove(path)
+		_ = os.Remove(path) // best-effort temp cleanup
 		fmt.Fprintln(r.out, "no changes")
 		return nil
 	}
@@ -296,7 +299,7 @@ func (c *EditCmd) Run(g *Globals, r *rt) error {
 		fmt.Fprintf(r.err, "edit not saved, draft kept at %s\n", path)
 		return err
 	}
-	os.Remove(path)
+	_ = os.Remove(path) // best-effort temp cleanup
 	fmt.Fprintf(r.out, "updated %s\n", m.ID)
 	return nil
 }
