@@ -95,7 +95,7 @@ Files: `age.key` (0600) in the config dir; `muninn.db` and `sync.lock` in
 ## Sync between machines
 
 1. Use a private bucket (versioning is recommended) or a `file://` folder (NAS, Syncthing).
-2. Set `remote` in `config.yaml`; AWS credentials come from the standard chain.
+2. Run `muninn init --remote <url>` (or set `remote` in `config.yaml`); AWS credentials come from the standard chain.
 3. Copy `age.key` from the first machine to the same path on every other machine
    before its first sync. Run `muninn init` there only after copying (it keeps an
    existing key). The first sync stores the key's public half as `recipient` in the
