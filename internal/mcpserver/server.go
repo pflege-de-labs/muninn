@@ -3,6 +3,7 @@ package mcpserver
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -43,6 +44,8 @@ type fullMemory struct {
 	Applicability string    `json:"applicability"`
 	Tags          []string  `json:"tags"`
 	Source        string    `json:"source"`
+	Status        string    `json:"status"`
+	ConflictOf    string    `json:"conflict_of"`
 	CreatedAt     time.Time `json:"created_at"`
 	UpdatedAt     time.Time `json:"updated_at"`
 	OpenConflicts []string  `json:"open_conflicts"`
@@ -112,7 +115,7 @@ func New(st *store.Store, project, version string) *mcp.Server {
 				return nil, fullMemory{}, err
 			}
 			out := fullMemory{m.ID, m.Project, m.Title, m.Body, string(m.Kind), m.Applicability, append([]string{}, m.Tags...),
-				string(m.Source), m.CreatedAt, m.UpdatedAt, []string{}}
+				string(m.Source), string(m.Status), m.ConflictOf, m.CreatedAt, m.UpdatedAt, []string{}}
 			for _, c := range cs {
 				out.OpenConflicts = append(out.OpenConflicts, c.ID)
 			}
@@ -140,15 +143,35 @@ func New(st *store.Store, project, version string) *mcp.Server {
 				}
 				p.Kind = &k
 			}
+			if err := writable(ctx, st, in.ID); err != nil {
+				return nil, idOut{}, err
+			}
 			m, err := st.Update(ctx, in.ID, p)
 			return nil, idOut{m.ID}, err
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "memory_delete", Description: "Delete a memory by id."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in idIn) (*mcp.CallToolResult, okOut, error) {
+			if err := writable(ctx, st, in.ID); err != nil {
+				return nil, okOut{}, err
+			}
 			return nil, okOut{true}, st.Delete(ctx, in.ID)
 		})
 	return s
+}
+
+var errConflictCopy = errors.New("conflict copies are resolved by the user with `muninn resolve`")
+
+// writable keeps agents off conflict copies: editing or deleting one would silently settle the user's conflict.
+func writable(ctx context.Context, st *store.Store, id string) error {
+	m, err := st.Get(ctx, id)
+	if err != nil {
+		return err
+	}
+	if m.Status == memory.StatusConflict {
+		return errConflictCopy
+	}
+	return nil
 }
 
 func first(a, b string) string {

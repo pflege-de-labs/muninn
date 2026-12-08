@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -156,5 +157,38 @@ func TestDeleteThenGet(t *testing.T) {
 	}
 	if res, _ := call(t, cs, "memory_get", map[string]any{"id": id}); !res.IsError {
 		t.Fatal("want IsError")
+	}
+}
+
+func TestConflictCopyReadOnly(t *testing.T) {
+	cs, st := setup(t, "p")
+	id := save(t, cs, nil)
+	m, _ := st.Get(ctx, id)
+	m.Version, m.UpdatedBy, m.BaseVersion, m.Title = m.Version+1, "other", 0, "remote edit"
+	if _, err := st.ApplyRemote(ctx, "other", 1, []store.Op{{Seq: 1, Memory: m}}); err != nil {
+		t.Fatal(err)
+	}
+	_, out := call(t, cs, "memory_get", map[string]any{"id": id})
+	if out["status"] != "approved" || out["conflict_of"] != "" {
+		t.Fatalf("original %v", out)
+	}
+	copyID := out["open_conflicts"].([]any)[0].(string)
+	if _, out = call(t, cs, "memory_get", map[string]any{"id": copyID}); out["status"] != "conflict" || out["conflict_of"] != id {
+		t.Fatalf("copy %v", out)
+	}
+	for name, args := range map[string]map[string]any{
+		"memory_update": {"id": copyID, "title": "agent fix"},
+		"memory_delete": {"id": copyID},
+	} {
+		res, _ := call(t, cs, name, args)
+		if !res.IsError || !strings.Contains(res.Content[0].(*mcp.TextContent).Text, "muninn resolve") {
+			t.Fatalf("%s on conflict copy: %+v", name, res.Content)
+		}
+	}
+	if c, err := st.Get(ctx, copyID); err != nil || c.Title == "agent fix" {
+		t.Fatalf("copy changed: %+v %v", c, err)
+	}
+	if !strings.Contains(Instructions, "open_conflicts") {
+		t.Fatal("instructions miss conflict guidance")
 	}
 }
