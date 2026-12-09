@@ -1,0 +1,53 @@
+version: 2
+
+before:
+  hooks:
+    - sh -c 'mkdir -p completions manpages'
+    - sh -c 'go run ./cmd/muninn completion bash > completions/muninn.bash'
+    - sh -c 'go run ./cmd/muninn completion zsh > completions/muninn.zsh'
+    - sh -c 'go run ./cmd/muninn completion fish > completions/muninn.fish'
+    - sh -c 'go run ./cmd/muninn man > manpages/muninn.1'
+
+builds:
+  - id: muninn
+    main: ./cmd/muninn
+    binary: muninn
+    env:
+      - CGO_ENABLED=0
+    goos: [linux, darwin]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    ldflags:
+      - -s -w -X main.version={{.Version}}
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+archives:
+  - formats: [tar.gz]
+    name_template: "muninn_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - README.md
+      - completions/*
+      - manpages/*
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+
+signs:
+  - cmd: cosign
+    artifacts: checksum
+    signature: "${artifact}.sigstore.json"
+    args: ["sign-blob", "--bundle=${signature}", "${artifact}", "--yes"]
+
+changelog:
+  use: github
+  sort: asc
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"
+      - "^chore:"
+      - "^ci:"
+
+release:
+  prerelease: auto
