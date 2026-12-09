@@ -12,9 +12,26 @@ It makes no network calls except to the remote you configure.
 ## Install
 
 ```sh
-go install github.com/pflege-de-labs/muninn/cmd/muninn@latest
+curl -fsSL https://raw.githubusercontent.com/pflege-de-labs/muninn/main/install.sh | sh
 muninn init
 ```
+
+The script installs to `~/.local/bin`, verifies the SHA-256 checksum and, if
+`cosign` is on PATH, the signature. Set variables after the pipe, e.g.
+`curl -fsSL … | MUNINN_VERSION=v0.1.0 MUNINN_INSTALL_DIR=/path MUNINN_SKIP_COSIGN=1 sh`
+(`MUNINN_SKIP_COSIGN=1` skips signature verification).
+
+Manual: download the archive for your OS/arch, `checksums.txt` and
+`checksums.txt.sigstore.json` from [Releases](https://github.com/pflege-de-labs/muninn/releases), then:
+
+```sh
+sha256sum -c checksums.txt --ignore-missing    # macOS: shasum -a 256 -c checksums.txt --ignore-missing
+cosign verify-blob --bundle checksums.txt.sigstore.json \
+  --certificate-identity-regexp '^https://github\.com/pflege-de-labs/muninn/\.github/workflows/release\.yml@refs/tags/v' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com checksums.txt
+```
+
+Alternatively: `go install github.com/pflege-de-labs/muninn/cmd/muninn@latest`.
 
 `muninn init` creates the config, the database and an age key, then prints the
 agent registration commands. macOS and Linux only. On additional machines, copy
@@ -157,3 +174,9 @@ conflict copy and excluded from search.
 
 Decisions are recorded in [docs/adr](docs/adr); the full design is in
 [docs/superpowers/specs](docs/superpowers/specs/2026-12-08-muninn-design.md).
+
+## Releasing
+
+Tag `vX.Y.Z` on main and push the tag; the release workflow builds, signs and
+publishes the binaries. The workflow file `.github/workflows/release.yml`
+must exist on main before tagging.

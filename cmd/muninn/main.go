@@ -22,14 +22,15 @@ import (
 var version = "dev"
 
 type Globals struct {
-	Config       kong.ConfigFlag `help:"Config file."`
-	Project      string          `help:"Override project id."`
-	Remote       string          `help:"s3://bucket/prefix or file:///path; empty = local only."`
-	S3           remote.S3Config `embed:"" prefix:"s3-"`
-	SyncInterval time.Duration   `default:"5m" help:"Background sync interval in mcp."`
-	DataDir      string          `default:"${data_dir}" hidden:""`
-	KeyFile      string          `default:"${key_file}" hidden:""`
-	JSON         bool            `help:"JSON output for read commands."`
+	Config       kong.ConfigFlag  `help:"Config file."`
+	Project      string           `help:"Override project id."`
+	Remote       string           `help:"s3://bucket/prefix or file:///path; empty = local only."`
+	S3           remote.S3Config  `embed:"" prefix:"s3-"`
+	SyncInterval time.Duration    `default:"5m" help:"Background sync interval in mcp."`
+	DataDir      string           `default:"${data_dir}" hidden:""`
+	KeyFile      string           `default:"${key_file}" hidden:""`
+	JSON         bool             `help:"JSON output for read commands."`
+	Version      kong.VersionFlag `help:"Print version."`
 }
 
 type CLI struct {
@@ -76,6 +77,7 @@ func newParser(cli *CLI, env func(string) string, out, errOut io.Writer, exit fu
 		kong.Vars{
 			"data_dir": xdgDir(env, "XDG_DATA_HOME", filepath.Join(".local", "share")),
 			"key_file": filepath.Join(cfgDir, "age.key"),
+			"version":  version,
 		},
 		kong.Configuration(kongyaml.Loader, filepath.Join(cfgDir, "config.yaml")),
 	)
@@ -109,10 +111,13 @@ func execute(ctx context.Context, args []string, env func(string) string, in io.
 		return err
 	}
 	kctx, err := k.Parse(args)
-	if exited >= 0 || err != nil {
-		if err == nil && exited != 0 {
-			err = fmt.Errorf("exit %d", exited)
-		}
+	if exited == 0 {
+		return nil // --help/--version: kong keeps parsing after exit(0), so its error is noise
+	}
+	if exited > 0 && err == nil {
+		err = fmt.Errorf("exit %d", exited)
+	}
+	if exited > 0 || err != nil {
 		return err
 	}
 	kctx.Bind(&rt{ctx: ctx, out: out, err: errOut, in: in, env: env, app: k})

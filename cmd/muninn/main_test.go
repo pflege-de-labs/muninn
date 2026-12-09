@@ -328,3 +328,10 @@ func TestSyncPrintsCountsOnError(t *testing.T) {
 		t.Fatalf("want counts and error, got %q, %v", out, err)
 	}
 }
+
+func TestVersionFlag(t *testing.T) {
+	out, _, err := run([]string{"--version"}, map[string]string{"HOME": t.TempDir()})
+	if err != nil || strings.TrimSpace(out) != version {
+		t.Fatalf("out=%q err=%v", out, err)
+	}
+}
