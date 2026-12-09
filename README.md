@@ -17,8 +17,9 @@ muninn init
 ```
 
 The script installs to `~/.local/bin`, verifies the SHA-256 checksum and, if
-`cosign` is on PATH, the signature. Override with `MUNINN_VERSION=v0.1.0`,
-`MUNINN_INSTALL_DIR=/path`.
+`cosign` is on PATH, the signature. Set variables after the pipe, e.g.
+`curl -fsSL … | MUNINN_VERSION=v0.1.0 MUNINN_INSTALL_DIR=/path MUNINN_SKIP_COSIGN=1 sh`
+(`MUNINN_SKIP_COSIGN=1` skips signature verification).
 
 Manual: download the archive for your OS/arch, `checksums.txt` and
 `checksums.txt.sigstore.json` from [Releases](https://github.com/pflege-de-labs/muninn/releases), then:
@@ -177,4 +178,5 @@ Decisions are recorded in [docs/adr](docs/adr); the full design is in
 ## Releasing
 
 Tag `vX.Y.Z` on main and push the tag; the release workflow builds, signs and
-publishes the binaries.
+publishes the binaries. The workflow file `.github/workflows/release.yml`
+must exist on main before tagging.
