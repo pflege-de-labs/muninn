@@ -26,8 +26,35 @@ archives:
     name_template: "muninn_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
     files:
       - README.md
+      - LICENSE
       - completions/*
       - manpages/*
+
+homebrew_casks:
+  - name: muninn
+    homepage: https://github.com/pflege-de-labs/muninn
+    description: Private shared memory for coding agents over MCP
+    license: MIT
+    skip_upload: auto
+    binaries: [muninn]
+    manpages: [manpages/muninn.1]
+    completions:
+      bash: completions/muninn.bash
+      zsh: completions/muninn.zsh
+      fish: completions/muninn.fish
+    repository:
+      owner: pflege-de-labs
+      name: homebrew-tap
+      git:
+        url: git@github.com:pflege-de-labs/homebrew-tap.git
+        private_key: "{{ .Env.HOMEBREW_TAP_DEPLOY_KEY }}"
+    hooks:
+      post:
+        # binaries are not notarized
+        install_steps: |
+          on_macos do
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/muninn"]
+          end
 
 checksum:
   name_template: checksums.txt
