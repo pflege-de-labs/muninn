@@ -63,6 +63,11 @@ not only in each user's private store.
   pflege-de-labs/okf-kubernetes) and is delivered by a separate OKF MCP server,
   not by muninn. Each user's muninn opens a PR against that repo with its draft,
   so many users and agents contribute without sharing a muninn remote or age keys.
+- **Only improvements:** before opening the PR, the contributing agent checks each
+  memory against the bundle: its existing concepts and the repo's `AGENTS.md`
+  (scope, conventions, what not to add). Each memory becomes a new concept, an
+  update to a named concept, or is skipped as already covered; the PR lists that
+  decision per memory, so reviewers see what changes and why.
 - **Review in the bundle repo:** the repo's reviewers decide per PR, down to
   individual memories, what gets integrated, merged with existing concepts or
   dropped. Export is never automatic: memories may hold project names, hostnames
