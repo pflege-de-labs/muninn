@@ -45,9 +45,7 @@ homebrew_casks:
     repository:
       owner: pflege-de-labs
       name: homebrew-tap
-      git:
-        url: git@github.com:pflege-de-labs/homebrew-tap.git
-        private_key: "{{ .Env.HOMEBREW_TAP_DEPLOY_KEY }}"
+      token: "{{ .Env.HOMEBREW_TAP_TOKEN }}"
     hooks:
       post:
         # binaries are not notarized
