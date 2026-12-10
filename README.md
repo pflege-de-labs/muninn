@@ -1,5 +1,19 @@
 # muninn
 
+> Huginn ok Muninn<br>
+> fljúga hverjan dag<br>
+> Jörmungrund yfir;<br>
+> óumk ek of Hugin,<br>
+> at hann aftr né komi-t,<br>
+> þó sjámk meir of Munin.
+>
+> O'er Mithgarth Hugin (Thought) and Munin (Memory) both<br>
+> Each day set forth to fly;<br>
+> For Hugin I fear lest he come not home,<br>
+> But for Munin my care is more.
+>
+> — *Grímnismál* 20, Poetic Edda; translation by Henry Adams Bellows (1923)
+
 Private, shared memory for coding agents (Claude Code, Codex, Cursor, ...).
 
 Agents save and recall reusable lessons (workflows, corrections, debugging patterns,
