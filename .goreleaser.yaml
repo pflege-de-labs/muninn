@@ -46,6 +46,9 @@ homebrew_casks:
       owner: pflege-de-labs
       name: homebrew-tap
       token: "{{ .Env.HOMEBREW_TAP_TOKEN }}"
+    # GitHub signs API commits as the app bot when no custom committer is sent.
+    commit_author:
+      use_github_app_token: true
     hooks:
       post:
         # binaries are not notarized
