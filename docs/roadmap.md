@@ -56,18 +56,21 @@ not only in each user's private store.
 - **Find recurring topics:** cluster approved memories across projects and over
   time (tags, kinds, shared tools or error strings), and rank by how often and
   in how many projects they appear.
-- **Extract OKF:** for a chosen topic, an agent drafts an
+- **Extract OKF:** for a chosen topic, an agent drafts
   [Open Knowledge Format](https://github.com/GoogleCloudPlatform/knowledge-catalog/blob/main/okf/SPEC.md)
-  bundle (or concepts for an existing one, like pflege-de-labs/okf-kubernetes),
-  with claims backed by the memories they come from. The pflege.de OKF MCP server
-  then serves it to every agent in the org.
-- **Review gate:** export is always a human-reviewed PR to the bundle's repo,
-  never automatic. Memories may hold project names, hostnames or personal
-  context; the draft must be scrubbed and checked before it leaves the private,
-  encrypted store.
-- Once a topic is in a bundle, its memories can point at the OKF concept instead
-  of repeating it (candidate rewrite, same review flow as condensing).
+  concepts, with claims backed by the memories they come from.
+- **Contribute by PR:** the bundle lives in a GitHub repository (like
+  pflege-de-labs/okf-kubernetes) and is delivered by a separate OKF MCP server,
+  not by muninn. Each user's muninn opens a PR against that repo with its draft,
+  so many users and agents contribute without sharing a muninn remote or age keys.
+- **Review in the bundle repo:** the repo's reviewers decide per PR, down to
+  individual memories, what gets integrated, merged with existing concepts or
+  dropped. Export is never automatic: memories may hold project names, hostnames
+  or personal context, so the draft is scrubbed and shown to the user before the
+  PR leaves the private, encrypted store.
+- Once a topic is merged into a bundle, its memories can point at the OKF concept
+  instead of repeating it (candidate rewrite, same review flow as condensing).
 
-Open: whether recurring-topic detection needs memories from several users (only
-possible with a shared remote, i.e. a shared age recipient set), and who owns the
-target bundles.
+Open: the bundle layout for memory-derived concepts (one bundle per org vs per
+topic), how a PR cites its source memories without exposing them, and who owns
+review in the bundle repos.
