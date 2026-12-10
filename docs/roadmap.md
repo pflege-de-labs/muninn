@@ -23,3 +23,51 @@ replay the full history.
 Record agent sessions locally (harness hooks) and distill lessons from them, filed as
 `status=candidate`, `source=distilled` memories for human review. Schema already
 reserves these values; search only returns `approved`.
+
+## Condensing memories with a local agent
+
+Memories pile up: near-duplicates from different sessions, lessons later corrected,
+many small gotchas on the same tool. A `muninn condense` run hands memories to an AI
+agent that proposes merges and rewrites.
+
+- **Local by default.** The agent runs on the user's machine (local model, or a
+  configured harness such as `claude -p`), so plaintext memories only leave the
+  machine if the user configures a remote model. That keeps the "no network calls
+  except your remote" promise opt-in.
+- **Input:** approved memories of one project plus global ones, grouped by
+  full-text similarity, tags and `kind` so the agent sees candidate clusters, not
+  the whole store.
+- **Output:** `status=candidate`, `source=distilled` memories, each naming the
+  ids it would replace. Nothing changes until a human approves. Approving
+  tombstones the replaced memories; rejecting keeps them and records the
+  rejection, so the same merge isn't proposed again.
+- Shares the review flow (command and MCP tool) with session distilling, and is
+  the cheaper first step: it needs no recording.
+
+Open: the agent interface (stdin/stdout JSON contract vs MCP), and how to evaluate
+condense quality before trusting it on large stores.
+
+## Recurring topics and OKF bundles for org reuse
+
+Follow-up to condensing. Lessons that recur across projects and people are
+organisation knowledge and belong somewhere everyone's agents can read them,
+not only in each user's private store.
+
+- **Find recurring topics:** cluster approved memories across projects and over
+  time (tags, kinds, shared tools or error strings), and rank by how often and
+  in how many projects they appear.
+- **Extract OKF:** for a chosen topic, an agent drafts an
+  [Open Knowledge Format](https://github.com/GoogleCloudPlatform/knowledge-catalog/blob/main/okf/SPEC.md)
+  bundle (or concepts for an existing one, like pflege-de-labs/okf-kubernetes),
+  with claims backed by the memories they come from. The pflege.de OKF MCP server
+  then serves it to every agent in the org.
+- **Review gate:** export is always a human-reviewed PR to the bundle's repo,
+  never automatic. Memories may hold project names, hostnames or personal
+  context; the draft must be scrubbed and checked before it leaves the private,
+  encrypted store.
+- Once a topic is in a bundle, its memories can point at the OKF concept instead
+  of repeating it (candidate rewrite, same review flow as condensing).
+
+Open: whether recurring-topic detection needs memories from several users (only
+possible with a shared remote, i.e. a shared age recipient set), and who owns the
+target bundles.
