@@ -11,6 +11,8 @@ It makes no network calls except to the remote you configure.
 
 ## Install
 
+Homebrew (macOS/Linux): `brew install pflege-de-labs/tap/muninn`, or the script:
+
 ```sh
 curl -fsSL https://raw.githubusercontent.com/pflege-de-labs/muninn/main/install.sh | sh
 muninn init
