@@ -1,13 +1,13 @@
 # muninn
 
-> Huginn (Thought) ok Muninn (Memory)<br>
+> Huginn ok Muninn<br>
 > fljúga hverjan dag<br>
 > Jörmungrund yfir;<br>
 > óumk ek of Hugin,<br>
 > at hann aftr né komi-t,<br>
 > þó sjámk meir of Munin.
 >
-> O'er Mithgarth Hugin and Munin both<br>
+> O'er Mithgarth Hugin (Thought) and Munin (Memory) both<br>
 > Each day set forth to fly;<br>
 > For Hugin I fear lest he come not home,<br>
 > But for Munin my care is more.
