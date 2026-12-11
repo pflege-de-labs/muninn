@@ -29,6 +29,7 @@ machine derives the identical copy. Stale losers are dropped. The user resolves 
 * Good: conflicts are rare and surfaced only on request or via `memory_get`.
 * Bad: detection looks only at the winner's direct parent (accepted gap).
 * Bad: the user must resolve copies by hand.
+* Note: [ADR 0006](0006-archive-automatically-review-merges.md) adds two no-copy rules, for archived losers and for identical content.
 
 ## Pros and Cons of the Options
 

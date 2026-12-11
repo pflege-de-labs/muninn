@@ -70,7 +70,7 @@ you   ──CLI────────▶ muninn ...  ─┘
     - `kind`: `workflow|correction|debugging_pattern|gotcha|convention`.
     - `tags`: JSON array.
     - `source`: `agent|human` now; `distilled` reserved.
-    - `status`: `approved`, `conflict`; `candidate|rejected` reserved.
+    - `status`: `approved`, `conflict`, `archived`; `candidate|rejected` reserved. Archived memories sync as usual and stay out of search.
     - `conflict_of`: for `status=conflict`, the id of the memory it conflicts with.
     - `version` + `updated_by`: last-writer-wins key (see Sync).
     - `base_version`: version this edit was made from (0 on create); see Conflicts.
@@ -113,6 +113,7 @@ concurrent losers are kept as a conflict copy:
   resolved conflict never comes back, also on a machine bootstrapping from history.
 - Never copy a `status=conflict` row (no copies of copies), never copy a losing
   tombstone (an edit beating a delete loses nothing).
+- Never copy a losing snapshot with `status=archived`, and never copy a loser whose content and status equal the winner's.
 - A delete that beats a concurrent edit: the original stays deleted, the edit becomes
   a conflict copy. `muninn resolve` on it restores the original with the copy's content.
 - Excluded from search. Shown by `muninn list --conflicts` and by `muninn show <id>` of
@@ -142,10 +143,12 @@ object-store interface (put, get, list by prefix).
 <prefix>/recipient
 <prefix>/ops/<machine_id>/<first_seq:020d>-<last_seq:020d>.jsonl.gz.age
 <prefix>/purges/<uuid>.json.age
+<prefix>/stats/<machine_id>.json.age
 ```
 
 Each machine writes only its own folder → no cross-machine write conflicts.
 Purge markers list memory ids to scrub. Each machine applies them at its next sync.
+A stats object holds one machine's last recall time per memory id, for `muninn condense`.
 
 **Recipient:** `<prefix>/recipient` holds the age public key in plaintext. At the start
 of every sync (after the lock) a machine writes it if missing (the first machine claims

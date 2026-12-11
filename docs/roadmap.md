@@ -2,11 +2,6 @@
 
 Not in v1. Ordered by expected value.
 
-## Remote log compaction
-
-Periodic encrypted snapshot plus trimming of old segments, so new machines don't
-replay the full history.
-
 ## Session recording and distilling
 
 Record agent sessions locally (harness hooks) and distill lessons from them, filed as
@@ -15,26 +10,10 @@ reserves these values; search only returns `approved`.
 
 ## Condensing memories with a local agent
 
-Memories pile up: near-duplicates from different sessions, lessons later corrected,
-many small gotchas on the same tool. A `muninn condense` run hands memories to an AI
-agent that proposes merges and rewrites.
-
-- **Local by default.** The agent runs on the user's machine (local model, or a
-  configured harness such as `claude -p`), so plaintext memories only leave the
-  machine if the user configures a remote model. That keeps the "no network calls
-  except your remote" promise opt-in.
-- **Input:** approved memories of one project plus global ones, grouped by
-  full-text similarity, tags and `kind` so the agent sees candidate clusters, not
-  the whole store.
-- **Output:** `status=candidate`, `source=distilled` memories, each naming the
-  ids it would replace. Nothing changes until a human approves. Approving
-  tombstones the replaced memories; rejecting keeps them and records the
-  rejection, so the same merge isn't proposed again.
-- Shares the review flow (command and MCP tool) with session distilling, and is
-  the cheaper first step: it needs no recording.
-
-Open: the agent interface (stdin/stdout JSON contract vs MCP), and how to evaluate
-condense quality before trusting it on large stores.
+Retention shipped: `muninn condense` archives memories that nobody recalled for a long time.
+The agent-based merge step is still open. The design is in
+[the condense design](superpowers/specs/2026-12-11-condense-design.md) (Plan B) and
+[ADR 0007](adr/0007-condense-agent-as-external-command.md).
 
 ## Recurring topics and OKF bundles for org reuse
 
@@ -68,3 +47,13 @@ not only in each user's private store.
 Open: the bundle layout for memory-derived concepts (one bundle per org vs per
 topic), how a PR cites its source memories without exposing them, and who owns
 review in the bundle repos.
+
+## Review-after date
+
+An optional date at save time marks a temporary memory for review. Condense then proposes
+to archive it once the date passes.
+
+## Remote log compaction
+
+Periodic encrypted snapshot plus trimming of old segments, so new machines don't
+replay the full history.

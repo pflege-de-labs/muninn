@@ -97,10 +97,12 @@ extra agent turn; drop the Stop hook if that is too much.
 |---|---|
 | `muninn add --title --kind --applicability [--tag] [--global] [--body]` | Add a memory (body from stdin if omitted) |
 | `muninn search <terms...> [--limit]` | Full-text search |
-| `muninn list [--scope project\|global\|all] [--conflicts]` | List memories (`--conflicts`: all scopes unless `--scope` given) |
+| `muninn list [--scope project\|global\|all] [--conflicts] [--archived]` | List memories (`--conflicts`: all scopes unless `--scope` given, `--archived`: archived ones with their reason) |
 | `muninn show <id>` / `edit <id>` / `rm <id>` | Inspect, edit in `$EDITOR`, delete |
 | `muninn purge <id>... [--yes]` | Remove a memory's content here and on the remote (irreversible) |
 | `muninn sync` | Pull then push |
+| `muninn condense [--dry-run]` | Archive memories nobody recalled for `archive-after` |
+| `muninn restore <id>` | Bring an archived memory back and keep it |
 | `muninn resolve <copy-id>` | Accept a conflict copy |
 | `muninn reidentify` | New machine id after copying or restoring the database |
 | `muninn man`, `muninn completion <shell>` | Man page, shell completions |
@@ -121,6 +123,7 @@ s3:
   path-style: false
   profile: ""
 sync-interval: 5m                 # background sync in `muninn mcp`
+archive-after: 4320h              # `muninn condense` archives memories not recalled for this long
 ```
 
 Files: `age.key` (0600) in the config dir; `muninn.db` and `sync.lock` in
@@ -165,6 +168,16 @@ conflict copy and excluded from search.
    edit, the original is deleted and `show` reports it as not found; use the copy id
    from `list --conflicts`.
 3. `muninn resolve <copy-id>` takes the copy's content; or `muninn edit` the original and `muninn rm` the copy.
+
+## Retention
+
+Run `muninn condense` to archive memories that nobody has recalled for `archive-after` (180 days by default).
+
+- A recall is a hit from `memory_search`, a `memory_get`, a `muninn search` hit or a `muninn show`. The session-start hook does not count.
+- A memory counts as last seen at its latest recall on any machine, its last edit, or the upgrade time. So the first `muninn condense` after an upgrade archives nothing.
+- An archive is reversible. `muninn restore <id>` brings the memory back and sets keep, so it never archives automatically again.
+- Archived memories still sync and still hold their content. `muninn purge` deletes content.
+- Use `muninn condense --dry-run` to see what would be archived.
 
 ## Security and known limits
 
