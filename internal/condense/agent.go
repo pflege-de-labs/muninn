@@ -1,0 +1,130 @@
+package condense
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os/exec"
+	"strings"
+	"time"
+
+	"github.com/pflege-de-labs/muninn/internal/memory"
+)
+
+const agentTimeout = 5 * time.Minute
+
+type Merge struct {
+	Replaces      []string `json:"replaces"`
+	Title         string   `json:"title"`
+	Body          string   `json:"body"`
+	Applicability string   `json:"applicability"`
+	Kind          string   `json:"kind"`
+	Tags          []string `json:"tags"`
+}
+
+type Archive struct {
+	ID     string `json:"id"`
+	Reason string `json:"reason"`
+}
+
+type Proposal struct {
+	Merge   []Merge   `json:"merge"`
+	Archive []Archive `json:"archive"`
+}
+
+type agentMemory struct {
+	ID            string    `json:"id"`
+	Title         string    `json:"title"`
+	Body          string    `json:"body"`
+	Applicability string    `json:"applicability"`
+	Kind          string    `json:"kind"`
+	Tags          []string  `json:"tags"`
+	CreatedAt     time.Time `json:"created_at"`
+	UpdatedAt     time.Time `json:"updated_at"`
+}
+
+// Ask pipes the prompt and cluster to the agent command and parses its JSON answer.
+func Ask(ctx context.Context, command string, cluster []memory.Memory) (Proposal, error) {
+	in := make([]agentMemory, len(cluster))
+	for i, m := range cluster {
+		in[i] = agentMemory{m.ID, m.Title, m.Body, m.Applicability, string(m.Kind), m.Tags, m.CreatedAt, m.UpdatedAt}
+	}
+	js, err := json.Marshal(in)
+	if err != nil {
+		return Proposal{}, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, agentTimeout)
+	defer cancel()
+	// #nosec G204 -- running the user's configured condense-agent is the feature
+	cmd := exec.CommandContext(ctx, "sh", "-c", command)
+	cmd.Stdin = strings.NewReader(prompt + string(js))
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		msg := stderr.Bytes()
+		if len(msg) > 500 {
+			msg = msg[:500]
+		}
+		return Proposal{}, fmt.Errorf("condense-agent: %w: %s", err, bytes.TrimSpace(msg))
+	}
+	out := stdout.Bytes()
+	start, end := bytes.IndexByte(out, '{'), bytes.LastIndexByte(out, '}')
+	if start < 0 || end < start {
+		return Proposal{}, errors.New("condense-agent: no JSON object in answer")
+	}
+	dec := json.NewDecoder(bytes.NewReader(out[start : end+1]))
+	dec.DisallowUnknownFields()
+	var p Proposal
+	if err := dec.Decode(&p); err != nil {
+		return Proposal{}, fmt.Errorf("condense-agent: bad answer: %w", err)
+	}
+	return p, nil
+}
+
+// Check rejects any proposal that is not safe to store as candidates.
+func Check(p Proposal, cluster []memory.Memory) error {
+	known := map[string]bool{}
+	for _, m := range cluster {
+		known[m.ID] = true
+	}
+	used := map[string]bool{}
+	use := func(id string) error {
+		if !known[id] {
+			return fmt.Errorf("id %q is not in the cluster", id)
+		}
+		if used[id] {
+			return fmt.Errorf("id %q is used twice", id)
+		}
+		used[id] = true
+		return nil
+	}
+	for i, m := range p.Merge {
+		if len(m.Replaces) < 2 {
+			return fmt.Errorf("merge %d: needs at least 2 ids", i)
+		}
+		for _, id := range m.Replaces {
+			if err := use(id); err != nil {
+				return fmt.Errorf("merge %d: %w", i, err)
+			}
+		}
+		kind, err := memory.ParseKind(m.Kind)
+		if err != nil {
+			return fmt.Errorf("merge %d: %w", i, err)
+		}
+		syn := memory.Memory{Title: m.Title, Body: m.Body, Applicability: m.Applicability, Kind: kind, Tags: m.Tags}
+		if err := syn.Validate(); err != nil {
+			return fmt.Errorf("merge %d: %w", i, err)
+		}
+	}
+	for i, a := range p.Archive {
+		if err := use(a.ID); err != nil {
+			return fmt.Errorf("archive %d: %w", i, err)
+		}
+		if strings.TrimSpace(a.Reason) == "" {
+			return fmt.Errorf("archive %d: reason is empty", i)
+		}
+	}
+	return nil
+}

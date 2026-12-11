@@ -1,0 +1,130 @@
+package condense
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/pflege-de-labs/muninn/internal/memory"
+)
+
+func TestMain(m *testing.M) {
+	if mode := os.Getenv("MUNINN_TEST_AGENT"); mode != "" {
+		os.Exit(fakeAgent(mode))
+	}
+	os.Exit(m.Run())
+}
+
+// fakeAgent lets the test binary stand in for the configured condense-agent.
+func fakeAgent(mode string) int {
+	in, _ := io.ReadAll(os.Stdin)
+	_, js, _ := strings.Cut(string(in), clusterMarker)
+	var cl []struct{ ID string }
+	_ = json.Unmarshal([]byte(js), &cl)
+	merge := func(a, b string) string {
+		return fmt.Sprintf(`{"merge":[{"replaces":[%q,%q],"title":"t","body":"b","applicability":"a","kind":"gotcha","tags":["x"]}],"archive":[]}`, a, b)
+	}
+	switch mode {
+	case "merge-first-two":
+		fmt.Println(merge(cl[0].ID, cl[1].ID))
+	case "bad-id":
+		fmt.Println(merge(cl[0].ID, "nope"))
+	case "prose":
+		fmt.Println("Here you go:\n" + merge(cl[0].ID, cl[1].ID) + "\nDone.")
+	case "unknown-field":
+		fmt.Println(`{"merge":[],"archive":[],"extra":1}`)
+	case "fail":
+		fmt.Fprintln(os.Stderr, "boom")
+		return 1
+	}
+	return 0
+}
+
+func agentCmd(t *testing.T, mode string) string {
+	t.Helper()
+	t.Setenv("MUNINN_TEST_AGENT", mode)
+	return "'" + os.Args[0] + "'"
+}
+
+func testCluster() []memory.Memory {
+	return []memory.Memory{
+		{ID: "a", Title: "A", Body: "x", Applicability: "y", Kind: memory.KindGotcha},
+		{ID: "b", Title: "B", Body: "x", Applicability: "y", Kind: memory.KindGotcha},
+		{ID: "c", Title: "C", Body: "x", Applicability: "y", Kind: memory.KindGotcha},
+	}
+}
+
+func TestAskMerge(t *testing.T) {
+	cl := testCluster()
+	p, err := Ask(context.Background(), agentCmd(t, "merge-first-two"), cl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Merge) != 1 || p.Merge[0].Replaces[0] != "a" || p.Merge[0].Replaces[1] != "b" {
+		t.Fatalf("proposal = %+v", p)
+	}
+	if err := Check(p, cl); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAskParsesWrappedJSON(t *testing.T) {
+	p, err := Ask(context.Background(), agentCmd(t, "prose"), testCluster())
+	if err != nil || len(p.Merge) != 1 {
+		t.Fatalf("p=%+v err=%v", p, err)
+	}
+}
+
+func TestAskFailure(t *testing.T) {
+	_, err := Ask(context.Background(), agentCmd(t, "fail"), testCluster())
+	if err == nil || !strings.Contains(err.Error(), "boom") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestAskRejectsUnknownField(t *testing.T) {
+	if _, err := Ask(context.Background(), agentCmd(t, "unknown-field"), testCluster()); err == nil {
+		t.Fatal("want error")
+	}
+}
+
+func TestAskBadID(t *testing.T) {
+	cl := testCluster()
+	p, err := Ask(context.Background(), agentCmd(t, "bad-id"), cl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if Check(p, cl) == nil {
+		t.Fatal("want error")
+	}
+}
+
+func TestValidateRejects(t *testing.T) {
+	ok := func() Merge {
+		return Merge{Replaces: []string{"a", "b"}, Title: "t", Body: "b", Applicability: "a", Kind: "gotcha"}
+	}
+	with := func(f func(*Merge)) Proposal { m := ok(); f(&m); return Proposal{Merge: []Merge{m}} }
+	cases := map[string]Proposal{
+		"unknown id":      with(func(m *Merge) { m.Replaces = []string{"a", "zzz"} }),
+		"single id":       with(func(m *Merge) { m.Replaces = []string{"a"} }),
+		"duplicate id":    with(func(m *Merge) { m.Replaces = []string{"a", "a"} }),
+		"empty body":      with(func(m *Merge) { m.Body = "" }),
+		"bad kind":        with(func(m *Merge) { m.Kind = "nonsense" }),
+		"merge+archive":   {Merge: []Merge{ok()}, Archive: []Archive{{ID: "a", Reason: "old"}}},
+		"no reason":       {Archive: []Archive{{ID: "c"}}},
+		"archive twice":   {Archive: []Archive{{ID: "c", Reason: "r"}, {ID: "c", Reason: "r"}}},
+		"archive unknown": {Archive: []Archive{{ID: "q", Reason: "r"}}},
+	}
+	for name, p := range cases {
+		if err := Check(p, testCluster()); err == nil {
+			t.Errorf("%s: want error", name)
+		}
+	}
+	if err := Check(Proposal{Merge: []Merge{ok()}, Archive: []Archive{{ID: "c", Reason: "old"}}}, testCluster()); err != nil {
+		t.Errorf("valid: %v", err)
+	}
+}
