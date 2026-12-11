@@ -151,5 +151,5 @@ func (s *Store) Resolve(ctx context.Context, copyID string) (m memory.Memory, er
 // sameContent is true when nothing a human would want to review differs between the snapshots.
 func sameContent(a, b memory.Memory) bool {
 	return a.Title == b.Title && a.Body == b.Body && a.Applicability == b.Applicability &&
-		a.Kind == b.Kind && slices.Equal(a.Tags, b.Tags) && a.Status == b.Status
+		a.Kind == b.Kind && slices.Equal(a.Tags, b.Tags) && slices.Equal(a.Replaces, b.Replaces) && a.Status == b.Status
 }

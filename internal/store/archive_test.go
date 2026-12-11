@@ -36,7 +36,7 @@ func TestMigrateOldDatabase(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if v := metaVal(t, s, "schema_version"); v != "1" {
+	if v := metaVal(t, s, "schema_version"); v != "2" {
 		t.Fatalf("schema_version = %s", v)
 	}
 	if metaVal(t, s, "recall_since") == "" {

@@ -25,6 +25,10 @@ var migrations = []func(ctx context.Context, tx *sql.Tx, now time.Time) error{
 		_, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO meta(key, value) VALUES ('recall_since', ?)`, strconv.FormatInt(now.UnixNano(), 10))
 		return err
 	},
+	func(ctx context.Context, tx *sql.Tx, _ time.Time) error {
+		_, err := tx.ExecContext(ctx, `ALTER TABLE memories ADD COLUMN replaces TEXT NOT NULL DEFAULT '[]'`)
+		return err
+	},
 }
 
 func migrate(ctx context.Context, tx *sql.Tx, now time.Time) error {

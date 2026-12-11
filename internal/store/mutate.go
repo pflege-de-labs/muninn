@@ -36,21 +36,27 @@ type ListFilter struct {
 }
 
 const cols = `id, project, title, body, kind, applicability, tags, source, status, conflict_of,
-	archive_reason, keep, created_at, updated_at, version, base_version, updated_by, deleted`
+	archive_reason, keep, replaces, created_at, updated_at, version, base_version, updated_by, deleted`
 
 type scanner interface{ Scan(...any) error }
 
 func scan(r scanner) (memory.Memory, error) {
 	var m memory.Memory
-	var tags string
+	var tags, replaces string
 	var created, updated int64
 	err := r.Scan(&m.ID, &m.Project, &m.Title, &m.Body, &m.Kind, &m.Applicability, &tags, &m.Source,
-		&m.Status, &m.ConflictOf, &m.ArchiveReason, &m.Keep, &created, &updated, &m.Version, &m.BaseVersion, &m.UpdatedBy, &m.Deleted)
+		&m.Status, &m.ConflictOf, &m.ArchiveReason, &m.Keep, &replaces, &created, &updated, &m.Version, &m.BaseVersion, &m.UpdatedBy, &m.Deleted)
 	if err != nil {
 		return m, err
 	}
 	m.CreatedAt = time.Unix(0, created).UTC()
 	m.UpdatedAt = time.Unix(0, updated).UTC()
+	if err := json.Unmarshal([]byte(replaces), &m.Replaces); err != nil {
+		return m, err
+	}
+	if len(m.Replaces) == 0 {
+		m.Replaces = nil
+	}
 	return m, json.Unmarshal([]byte(tags), &m.Tags)
 }
 
@@ -98,15 +104,22 @@ func writeTx(ctx context.Context, tx *sql.Tx, m memory.Memory) error {
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO memories(`+cols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+	if m.Replaces == nil {
+		m.Replaces = []string{}
+	}
+	replaces, err := json.Marshal(m.Replaces)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO memories(`+cols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(id) DO UPDATE SET project=excluded.project, title=excluded.title, body=excluded.body,
 		kind=excluded.kind, applicability=excluded.applicability, tags=excluded.tags, source=excluded.source,
 		status=excluded.status, conflict_of=excluded.conflict_of, archive_reason=excluded.archive_reason,
-		keep=excluded.keep, updated_at=excluded.updated_at,
+		keep=excluded.keep, replaces=excluded.replaces, updated_at=excluded.updated_at,
 		version=excluded.version, base_version=excluded.base_version, updated_by=excluded.updated_by,
 		deleted=excluded.deleted`,
 		m.ID, m.Project, m.Title, m.Body, m.Kind, m.Applicability, string(tags), m.Source, m.Status,
-		m.ConflictOf, m.ArchiveReason, m.Keep, m.CreatedAt.UnixNano(), m.UpdatedAt.UnixNano(), m.Version, m.BaseVersion, m.UpdatedBy, m.Deleted)
+		m.ConflictOf, m.ArchiveReason, m.Keep, string(replaces), m.CreatedAt.UnixNano(), m.UpdatedAt.UnixNano(), m.Version, m.BaseVersion, m.UpdatedBy, m.Deleted)
 	return err
 }
 

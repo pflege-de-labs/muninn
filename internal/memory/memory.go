@@ -50,9 +50,10 @@ type Memory struct {
 	Tags          []string
 	Source        Source
 	Status        Status
-	ConflictOf    string `json:",omitempty"`
-	ArchiveReason string `json:",omitempty"`
-	Keep          bool   `json:",omitempty"`
+	ConflictOf    string   `json:",omitempty"`
+	ArchiveReason string   `json:",omitempty"`
+	Keep          bool     `json:",omitempty"`
+	Replaces      []string `json:",omitempty"`
 	CreatedAt     time.Time
 	UpdatedAt     time.Time
 	Version       int64 // HLC, unix nanos
