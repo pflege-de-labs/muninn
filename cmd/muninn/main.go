@@ -46,6 +46,7 @@ type CLI struct {
 	Rm         RmCmd         `cmd:"" help:"Delete a memory."`
 	Resolve    ResolveCmd    `cmd:"" help:"Accept a conflict copy as the new version."`
 	Reidentify ReidentifyCmd `cmd:"" help:"Give this database a new machine id (after copying or restoring it)."`
+	Purge      PurgeCmd      `cmd:"" help:"Remove a memory's content from this machine and the remote (irreversible)."`
 	Hook       HookCmd       `cmd:"" help:"Agent harness hooks (read hook JSON on stdin)."`
 	Man        ManCmd        `cmd:"" help:"Print the man page."`
 	Completion CompletionCmd `cmd:"" help:"Print a shell completion script."`
