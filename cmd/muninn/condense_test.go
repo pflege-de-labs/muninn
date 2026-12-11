@@ -198,3 +198,12 @@ func TestRejectedNotProposedAgain(t *testing.T) {
 		t.Fatal(out)
 	}
 }
+
+func TestCondenseDryRunProposal(t *testing.T) {
+	h := newHome(t)
+	addPodman(h)
+	out := h.run("condense", "--dry-run", agentFlag(t))
+	if !strings.Contains(out, "would propose merged synopsis\n") || strings.Contains(h.run("review"), "merged synopsis") {
+		t.Fatal(out)
+	}
+}

@@ -98,13 +98,17 @@ func (c *CondenseCmd) report(r *rt, st *store.Store, rep condense.Report) error 
 		verb = "would "
 	}
 	for _, m := range rep.Candidates {
-		fmt.Fprintf(r.out, "%spropose %s  %s\n", verb, m.ID, m.Title)
+		id := ""
+		if m.ID != "" { // dry-run proposals are unsaved
+			id = m.ID + "  "
+		}
+		fmt.Fprintf(r.out, "%spropose %s%s\n", verb, id, m.Title)
 		for _, id := range m.Replaces {
-			o, err := st.Get(r.ctx, id)
-			if err != nil {
-				return err
+			title := id // a replaced row can vanish to a concurrent sync; the report must still print
+			if o, err := st.Get(r.ctx, id); err == nil {
+				title = o.Title
 			}
-			fmt.Fprintf(r.out, "    replaces %s\n", o.Title)
+			fmt.Fprintf(r.out, "    replaces %s\n", title)
 		}
 	}
 	for _, a := range rep.Archived {

@@ -82,3 +82,37 @@ func TestRunArchives(t *testing.T) {
 		t.Fatalf("%+v", rep)
 	}
 }
+
+func TestRunSkipsFailingCandidate(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(dir + "/m.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	podman(t, st, "p")
+	for _, w := range []string{"terraform ruleset drift", "terraform ruleset import", "terraform ruleset plan"} {
+		add(t, st, "q", w)
+	}
+	t.Setenv("MUNINN_TEST_DB", dir+"/m.db")
+	rep, err := Run(context.Background(), st, Options{Agent: agentCmd(t, "race"), MaxClusters: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Skipped) != 1 || len(rep.Candidates) != 1 || rep.Candidates[0].Project != "q" {
+		t.Fatalf("%+v", rep)
+	}
+}
+
+func TestRunDryRunArchivesNothing(t *testing.T) {
+	st := open(t)
+	podman(t, st, "p")
+	rep, err := Run(context.Background(), st, Options{Agent: agentCmd(t, "archive-first"), MaxClusters: 5, DryRun: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ar, _ := st.List(context.Background(), store.ListFilter{Status: memory.StatusArchived})
+	if len(rep.Archived) != 1 || len(ar) != 0 {
+		t.Fatalf("%+v %+v", rep, ar)
+	}
+}

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/pflege-de-labs/muninn/internal/memory"
+	"github.com/pflege-de-labs/muninn/internal/store"
 )
 
 func TestMain(m *testing.M) {
@@ -25,7 +26,7 @@ func TestMain(m *testing.M) {
 func fakeAgent(mode string) int {
 	in, _ := io.ReadAll(os.Stdin)
 	_, js, _ := strings.Cut(string(in), clusterMarker)
-	var cl []struct{ ID string }
+	var cl []struct{ ID, Title string }
 	_ = json.Unmarshal([]byte(js), &cl)
 	merge := func(a, b string) string {
 		return fmt.Sprintf(`{"merge":[{"replaces":[%q,%q],"title":"t","body":"b","applicability":"a","kind":"gotcha","tags":["x"]}],"archive":[]}`, a, b)
@@ -35,6 +36,17 @@ func fakeAgent(mode string) int {
 		fmt.Println(merge(cl[0].ID, cl[1].ID))
 	case "archive-first":
 		fmt.Printf(`{"merge":[],"archive":[{"id":%q,"reason":"dup"}]}`, cl[0].ID)
+	case "race":
+		// archive a replaced row after clustering so CreateCandidate fails
+		if strings.HasPrefix(cl[0].Title, "podman") {
+			st, err := store.Open(os.Getenv("MUNINN_TEST_DB"))
+			if err != nil {
+				return 1
+			}
+			_, _ = st.Archive(context.Background(), cl[0].ID, "raced")
+			_ = st.Close()
+		}
+		fmt.Println(merge(cl[0].ID, cl[1].ID))
 	case "bad-id":
 		fmt.Println(merge(cl[0].ID, "nope"))
 	case "prose":

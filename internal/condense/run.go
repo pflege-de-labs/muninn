@@ -58,7 +58,11 @@ func Run(ctx context.Context, st *store.Store, o Options) (Report, error) {
 			if o.DryRun {
 				c = memory.Memory{Project: n.Project, Title: n.Title, Body: n.Body, Applicability: n.Applicability, Kind: n.Kind, Tags: n.Tags, Source: n.Source, Status: memory.StatusCandidate, Replaces: mg.Replaces}
 			} else if c, err = st.CreateCandidate(ctx, n, mg.Replaces); err != nil {
-				return rep, err
+				if ctx.Err() != nil {
+					return rep, ctx.Err()
+				}
+				rep.Skipped = append(rep.Skipped, fmt.Errorf("merge %q: %w", mg.Title, err))
+				continue
 			}
 			rep.Candidates = append(rep.Candidates, c)
 		}
