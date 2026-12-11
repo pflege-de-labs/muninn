@@ -17,6 +17,13 @@ type PurgeResult struct {
 	Seqs []int64 // ascending; every local op matching the ids, incl. ones blanked earlier
 }
 
+func checkIDs(ids []string) error {
+	if slices.Contains(ids, "") {
+		return errors.New("empty memory id")
+	}
+	return nil
+}
+
 // inList builds "(?,?,…)" plus its bound args.
 func inList(ids []string) (string, []any) {
 	args := make([]any, len(ids))
@@ -28,6 +35,9 @@ func inList(ids []string) (string, []any) {
 
 // PurgeTargets returns rows (tombstones too) matching the ids by id or conflict_of; unknown ids have no row and no purged entry.
 func (s *Store) PurgeTargets(ctx context.Context, ids []string) (rows []memory.Memory, unknown []string, err error) {
+	if err := checkIDs(ids); err != nil {
+		return nil, nil, err
+	}
 	if len(ids) == 0 {
 		return nil, nil, nil
 	}
@@ -67,6 +77,9 @@ func (s *Store) PurgeTargets(ctx context.Context, ids []string) (rows []memory.M
 
 // Purge deletes the rows, blanks their local ops and scrubs freed pages; it is safe to repeat.
 func (s *Store) Purge(ctx context.Context, ids []string) (res PurgeResult, err error) {
+	if err := checkIDs(ids); err != nil {
+		return res, err
+	}
 	if len(ids) == 0 {
 		return res, nil
 	}
@@ -77,6 +90,11 @@ func (s *Store) Purge(ctx context.Context, ids []string) (res PurgeResult, err e
 			if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO purged(id) VALUES (?)`, id); err != nil {
 				return err
 			}
+		}
+		// The spec records copy ids too, so they stay known after their rows are gone.
+		// #nosec G202 -- only a count of ? placeholders is concatenated; values are bound
+		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO purged(id) SELECT id FROM memories WHERE conflict_of IN `+in, args...); err != nil {
+			return err
 		}
 		// #nosec G202 -- only a count of ? placeholders is concatenated; values are bound
 		r, err := tx.ExecContext(ctx, `DELETE FROM memories WHERE id IN `+in+` OR conflict_of IN `+in, args2...)

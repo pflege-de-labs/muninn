@@ -32,9 +32,30 @@ func TestPurgeRemovesRowsAndCopies(t *testing.T) {
 			t.Fatalf("%s: %v", x, err)
 		}
 	}
-	rows, unknown, err := b.PurgeTargets(ctx, []string{id})
+	rows, unknown, err := b.PurgeTargets(ctx, []string{id, cp.ID})
 	if err != nil || len(rows) != 0 || len(unknown) != 0 {
 		t.Fatalf("%v %v %v", rows, unknown, err)
+	}
+}
+
+func TestPurgeRejectsEmptyID(t *testing.T) {
+	s := open(t)
+	m, _ := s.Create(ctx, nm("p", "t"))
+	if _, err := s.Purge(ctx, []string{""}); err == nil {
+		t.Fatal("Purge accepted empty id")
+	}
+	if _, _, err := s.PurgeTargets(ctx, []string{m.ID, ""}); err == nil {
+		t.Fatal("PurgeTargets accepted empty id")
+	}
+	if _, err := s.Get(ctx, m.ID); err != nil {
+		t.Fatal(err)
+	}
+	if ok, _ := s.PurgeDone(ctx, ""); ok {
+		t.Fatal("unexpected marker")
+	}
+	var n int
+	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM purged`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("purged rows %d %v", n, err)
 	}
 }
 
