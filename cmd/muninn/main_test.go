@@ -335,3 +335,18 @@ func TestVersionFlag(t *testing.T) {
 		t.Fatalf("out=%q err=%v", out, err)
 	}
 }
+
+func TestShowRecords(t *testing.T) {
+	h := newHome(t)
+	h.run("init")
+	id := strings.TrimSpace(h.run("add", "--global", "--title", "T", "--kind", "convention", "--applicability", "a", "--body", "b"))
+	h.run("show", id)
+	st, err := store.Open(h.dbPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if r, _ := st.OwnRecalls(context.Background()); r[id] == 0 {
+		t.Fatalf("show not recorded: %v", r)
+	}
+}

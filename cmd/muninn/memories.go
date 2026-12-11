@@ -52,6 +52,11 @@ func (c *SearchCmd) Run(g *Globals, r *rt) error {
 	if err != nil {
 		return err
 	}
+	ids := make([]string, len(hits))
+	for i, h := range hits {
+		ids[i] = h.ID
+	}
+	_ = st.Recall(r.ctx, ids...) // best effort: a failed recall must not fail the search
 	if g.JSON {
 		return g.printJSON(r, hits)
 	}
@@ -113,6 +118,7 @@ func (c *ShowCmd) Run(g *Globals, r *rt) error {
 	if err != nil {
 		return err
 	}
+	_ = st.Recall(r.ctx, m.ID) // best effort: a failed recall must not fail show
 	conflicts, err := st.List(r.ctx, store.ListFilter{ConflictOf: m.ID})
 	if err != nil {
 		return err

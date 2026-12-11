@@ -98,9 +98,12 @@ func New(st *store.Store, project, version string) *mcp.Server {
 			}
 			hits, err := st.Search(ctx, q)
 			out := searchOut{Results: []hit{}}
+			ids := make([]string, 0, len(hits))
 			for _, h := range hits {
+				ids = append(ids, h.ID)
 				out.Results = append(out.Results, hit{h.ID, h.Title, string(h.Kind), h.Project, h.Applicability, h.Snippet})
 			}
+			_ = st.Recall(ctx, ids...) // best effort: a failed recall must not fail the search
 			return nil, out, err
 		})
 
@@ -110,6 +113,7 @@ func New(st *store.Store, project, version string) *mcp.Server {
 			if err != nil {
 				return nil, fullMemory{}, err
 			}
+			_ = st.Recall(ctx, m.ID) // best effort: a failed recall must not fail the get
 			cs, err := st.List(ctx, store.ListFilter{Conflicts: true, ConflictOf: in.ID})
 			if err != nil {
 				return nil, fullMemory{}, err
