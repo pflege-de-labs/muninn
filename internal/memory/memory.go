@@ -25,6 +25,7 @@ type Status string
 const (
 	StatusApproved Status = "approved"
 	StatusConflict Status = "conflict"
+	StatusArchived Status = "archived"
 	// Reserved; not produced yet.
 	StatusCandidate Status = "candidate"
 	StatusRejected  Status = "rejected"
@@ -50,6 +51,8 @@ type Memory struct {
 	Source        Source
 	Status        Status
 	ConflictOf    string `json:",omitempty"`
+	ArchiveReason string `json:",omitempty"`
+	Keep          bool   `json:",omitempty"`
 	CreatedAt     time.Time
 	UpdatedAt     time.Time
 	Version       int64 // HLC, unix nanos

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 
 	"github.com/google/uuid"
@@ -91,7 +92,8 @@ func (s *Store) applyTx(ctx context.Context, tx *sql.Tx, in memory.Memory, res *
 		}
 	}
 	// Stale losers (the winner was built on them), tombstones and copies are dropped.
-	if win.BaseVersion >= lose.Version || lose.Deleted || lose.Status == memory.StatusConflict {
+	if win.BaseVersion >= lose.Version || lose.Deleted || lose.Status == memory.StatusConflict ||
+		lose.Status == memory.StatusArchived || sameContent(win, lose) {
 		return nil
 	}
 	cp := lose
@@ -135,4 +137,10 @@ func (s *Store) Resolve(ctx context.Context, copyID string) (m memory.Memory, er
 		return s.deleteTx(ctx, tx, copyID)
 	})
 	return m, err
+}
+
+// sameContent is true when nothing a human would want to review differs between the snapshots.
+func sameContent(a, b memory.Memory) bool {
+	return a.Title == b.Title && a.Body == b.Body && a.Applicability == b.Applicability &&
+		a.Kind == b.Kind && slices.Equal(a.Tags, b.Tags) && a.Status == b.Status
 }

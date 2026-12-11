@@ -30,12 +30,12 @@ type ListFilter struct {
 	Projects   []string // nil = all
 	Conflicts  bool
 	ConflictOf string
-	Status     memory.Status // empty = any (except conflict copies, see Conflicts)
+	Status     memory.Status // empty = approved only; conflict copies via Conflicts
 	Limit      int
 }
 
 const cols = `id, project, title, body, kind, applicability, tags, source, status, conflict_of,
-	created_at, updated_at, version, base_version, updated_by, deleted`
+	archive_reason, keep, created_at, updated_at, version, base_version, updated_by, deleted`
 
 type scanner interface{ Scan(...any) error }
 
@@ -44,7 +44,7 @@ func scan(r scanner) (memory.Memory, error) {
 	var tags string
 	var created, updated int64
 	err := r.Scan(&m.ID, &m.Project, &m.Title, &m.Body, &m.Kind, &m.Applicability, &tags, &m.Source,
-		&m.Status, &m.ConflictOf, &created, &updated, &m.Version, &m.BaseVersion, &m.UpdatedBy, &m.Deleted)
+		&m.Status, &m.ConflictOf, &m.ArchiveReason, &m.Keep, &created, &updated, &m.Version, &m.BaseVersion, &m.UpdatedBy, &m.Deleted)
 	if err != nil {
 		return m, err
 	}
@@ -97,14 +97,15 @@ func writeTx(ctx context.Context, tx *sql.Tx, m memory.Memory) error {
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO memories(`+cols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+	_, err = tx.ExecContext(ctx, `INSERT INTO memories(`+cols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(id) DO UPDATE SET project=excluded.project, title=excluded.title, body=excluded.body,
 		kind=excluded.kind, applicability=excluded.applicability, tags=excluded.tags, source=excluded.source,
-		status=excluded.status, conflict_of=excluded.conflict_of, updated_at=excluded.updated_at,
+		status=excluded.status, conflict_of=excluded.conflict_of, archive_reason=excluded.archive_reason,
+		keep=excluded.keep, updated_at=excluded.updated_at,
 		version=excluded.version, base_version=excluded.base_version, updated_by=excluded.updated_by,
 		deleted=excluded.deleted`,
 		m.ID, m.Project, m.Title, m.Body, m.Kind, m.Applicability, string(tags), m.Source, m.Status,
-		m.ConflictOf, m.CreatedAt.UnixNano(), m.UpdatedAt.UnixNano(), m.Version, m.BaseVersion, m.UpdatedBy, m.Deleted)
+		m.ConflictOf, m.ArchiveReason, m.Keep, m.CreatedAt.UnixNano(), m.UpdatedAt.UnixNano(), m.Version, m.BaseVersion, m.UpdatedBy, m.Deleted)
 	return err
 }
 
@@ -205,8 +206,8 @@ func (s *Store) List(ctx context.Context, f ListFilter) ([]memory.Memory, error)
 	var args []any
 	if f.Conflicts || f.ConflictOf != "" {
 		q += ` AND status='conflict'`
-	} else {
-		q += ` AND status!='conflict'`
+	} else if f.Status == "" {
+		q += ` AND status='approved'`
 	}
 	if f.ConflictOf != "" {
 		q += ` AND conflict_of=?`
