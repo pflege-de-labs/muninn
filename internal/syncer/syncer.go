@@ -54,7 +54,7 @@ func (s *Syncer) begin(ctx context.Context) (unlock func(), skipped bool, err er
 	if f == nil {
 		return nil, true, nil
 	}
-	unlock = func() { f.Close() }
+	unlock = func() { _ = f.Close() }
 	// Pushing under a stale id would mark the reidentified log as pushed and strand it on peers.
 	if id, err := s.Store.StoredMachineID(ctx); err != nil || id != s.Store.MachineID() {
 		unlock()
