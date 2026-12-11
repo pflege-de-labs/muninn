@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/pflege-de-labs/muninn/internal/memory"
 )
@@ -37,6 +39,16 @@ func fakeAgent(mode string) int {
 		fmt.Println("Here you go:\n" + merge(cl[0].ID, cl[1].ID) + "\nDone.")
 	case "unknown-field":
 		fmt.Println(`{"merge":[],"archive":[],"extra":1}`)
+	case "hang":
+		c := exec.Command("sleep", "30")
+		c.Stdout = os.Stdout
+		_ = c.Run()
+	case "nobraces":
+		fmt.Println("no json here")
+	case "reversed":
+		fmt.Println("} then {")
+	case "big":
+		fmt.Print("{" + strings.Repeat("x", maxStdout) + "}")
 	case "fail":
 		fmt.Fprintln(os.Stderr, "boom")
 		return 1
@@ -116,6 +128,7 @@ func TestValidateRejects(t *testing.T) {
 		"bad kind":        with(func(m *Merge) { m.Kind = "nonsense" }),
 		"merge+archive":   {Merge: []Merge{ok()}, Archive: []Archive{{ID: "a", Reason: "old"}}},
 		"no reason":       {Archive: []Archive{{ID: "c"}}},
+		"blank reason":    {Archive: []Archive{{ID: "c", Reason: " \t"}}},
 		"archive twice":   {Archive: []Archive{{ID: "c", Reason: "r"}, {ID: "c", Reason: "r"}}},
 		"archive unknown": {Archive: []Archive{{ID: "q", Reason: "r"}}},
 	}
@@ -126,5 +139,27 @@ func TestValidateRejects(t *testing.T) {
 	}
 	if err := Check(Proposal{Merge: []Merge{ok()}, Archive: []Archive{{ID: "c", Reason: "old"}}}, testCluster()); err != nil {
 		t.Errorf("valid: %v", err)
+	}
+}
+
+func TestAskTimeoutKillsChildren(t *testing.T) {
+	old := agentTimeout
+	agentTimeout = 300 * time.Millisecond
+	t.Cleanup(func() { agentTimeout = old })
+	start := time.Now()
+	_, err := Ask(context.Background(), agentCmd(t, "hang"), testCluster())
+	if err == nil {
+		t.Fatal("want error")
+	}
+	if d := time.Since(start); d > 10*time.Second {
+		t.Fatalf("took %v", d)
+	}
+}
+
+func TestAskBadAnswers(t *testing.T) {
+	for _, mode := range []string{"nobraces", "reversed", "big"} {
+		if _, err := Ask(context.Background(), agentCmd(t, mode), testCluster()); err == nil {
+			t.Errorf("%s: want error", mode)
+		}
 	}
 }

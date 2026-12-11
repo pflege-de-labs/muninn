@@ -8,12 +8,35 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/pflege-de-labs/muninn/internal/memory"
 )
 
-const agentTimeout = 5 * time.Minute
+// var so tests can shorten it.
+var agentTimeout = 5 * time.Minute
+
+const (
+	maxStdout = 1 << 20
+	maxStderr = 64 << 10
+)
+
+// capWriter keeps the first max bytes and drops the rest so a runaway agent cannot exhaust memory.
+type capWriter struct {
+	buf      bytes.Buffer
+	max      int
+	overflow bool
+}
+
+func (w *capWriter) Write(p []byte) (int, error) {
+	if room := w.max - w.buf.Len(); len(p) > room {
+		w.overflow = true
+		p = p[:room]
+	}
+	w.buf.Write(p)
+	return len(p), nil
+}
 
 type Merge struct {
 	Replaces      []string `json:"replaces"`
@@ -60,16 +83,23 @@ func Ask(ctx context.Context, command string, cluster []memory.Memory) (Proposal
 	// #nosec G204 -- running the user's configured condense-agent is the feature
 	cmd := exec.CommandContext(ctx, "sh", "-c", command)
 	cmd.Stdin = strings.NewReader(prompt + string(js))
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	// own process group so the timeout also kills children the shell forked
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.WaitDelay = 5 * time.Second
+	stdout, stderr := &capWriter{max: maxStdout}, &capWriter{max: maxStderr}
+	cmd.Stdout, cmd.Stderr = stdout, stderr
 	if err := cmd.Run(); err != nil {
-		msg := stderr.Bytes()
+		msg := stderr.buf.Bytes()
 		if len(msg) > 500 {
 			msg = msg[:500]
 		}
 		return Proposal{}, fmt.Errorf("condense-agent: %w: %s", err, bytes.TrimSpace(msg))
 	}
-	out := stdout.Bytes()
+	if stdout.overflow {
+		return Proposal{}, fmt.Errorf("condense-agent: answer exceeds %d bytes", maxStdout)
+	}
+	out := stdout.buf.Bytes()
 	start, end := bytes.IndexByte(out, '{'), bytes.LastIndexByte(out, '}')
 	if start < 0 || end < start {
 		return Proposal{}, errors.New("condense-agent: no JSON object in answer")
