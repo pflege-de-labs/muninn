@@ -101,7 +101,9 @@ extra agent turn; drop the Stop hook if that is too much.
 | `muninn show <id>` / `edit <id>` / `rm <id>` | Inspect, edit in `$EDITOR`, delete |
 | `muninn purge <id>... [--yes]` | Remove a memory's content here and on the remote (irreversible) |
 | `muninn sync` | Pull then push |
-| `muninn condense [--dry-run]` | Sync, archive memories nobody recalled for `archive-after`, then sync again |
+| `muninn condense [--dry-run] [--max-clusters]` | Sync, archive memories nobody recalled for `archive-after`, propose merges with the `condense-agent`, then sync again |
+| `muninn review` | List merge proposals with the memories each one replaces |
+| `muninn approve <id>` / `reject <id>` | Accept a proposal and archive what it replaces, or reject it for good |
 | `muninn restore <id>` | Bring an archived memory back and keep it |
 | `muninn resolve <copy-id>` | Accept a conflict copy |
 | `muninn reidentify` | New machine id after copying or restoring the database |
@@ -124,6 +126,7 @@ s3:
   profile: ""
 sync-interval: 5m                 # background sync in `muninn mcp`
 archive-after: 4320h              # `muninn condense` archives memories not recalled for this long
+condense-agent: ""                # command that merges similar memories (see Condensing); omit = no merging
 ```
 
 Files: `age.key` (0600) in the config dir; `muninn.db` and `sync.lock` in
@@ -171,17 +174,52 @@ conflict copy and excluded from search.
 
 ## Retention
 
-Run `muninn condense` to archive memories that nobody has recalled for `archive-after` (180 days by default).
+Run `muninn condense` to archive memories that nobody recalled for `archive-after` (180 days by default).
 
 - A recall is a hit from `memory_search`, a `memory_get`, a `muninn search` hit or a `muninn show`. The session-start hook does not count.
-- A memory counts as last seen at its latest recall on any machine, its last edit, or the upgrade time. So the first `muninn condense` after an upgrade archives nothing.
+- The last-seen time of a memory is the latest of its last recall on any machine, its last edit and the upgrade time. So the first `muninn condense` after an upgrade archives nothing.
 - An archive is reversible. `muninn restore <id>` brings the memory back and sets keep, so it never archives automatically again.
 - Archived memories still sync and still hold their content. `muninn purge` deletes content.
-- `muninn condense` syncs before and after it archives. If another sync runs at the same time, it fails.
-- `muninn condense --dry-run` syncs and lists what a real run archives. It archives nothing.
+- `muninn condense` syncs before and after it archives. It fails if another sync runs at the same time.
+- `muninn condense --dry-run` syncs and lists what a real run archives. It changes nothing.
 - `muninn condense` archives in all projects. `muninn list --archived` shows only the current scope. Add `--scope all` to see every archived memory.
 - You cannot edit an archived memory. Run `muninn restore <id>` first.
 - Upgrade every machine and restart its running `muninn mcp` processes before you run `muninn condense` or `muninn restore`. Older binaries record no recalls and drop keep.
+
+## Condensing
+
+Set `condense-agent` to let `muninn condense` merge similar memories. Without it, `muninn condense` only archives stale memories.
+
+1. `muninn condense` first archives stale memories, as in Retention.
+2. It then groups similar memories. A group never holds memories of two projects. Global memories form their own group.
+3. For each group, it runs the agent with `sh -c`. The agent reads a prompt and the group as JSON on stdin and writes JSON on stdout. A run ends after 5 minutes, and muninn caps the output.
+4. muninn checks the answer strictly. A group with a bad answer is reported and skipped. The other groups go on.
+5. `--max-clusters` limits the groups per run (default 20). `--dry-run` shows the proposals and saves nothing.
+
+The agent can do two things:
+
+- A merge becomes a proposal, a new memory that waits for your review. Nothing else changes yet.
+- An archive happens at once, with the reason the agent gave. `muninn restore <id>` undoes it. A memory that you restored is never archived this way.
+
+Review the proposals:
+
+```sh
+muninn review          # proposals, each with the memories it replaces
+muninn approve <id>    # approve the proposal; the replaced memories are archived
+muninn reject <id>     # keep a record, so muninn does not propose the same merge again
+```
+
+`muninn approve` archives the replaced memories with the reason `merged into <id>`. It refuses if one of them changed after the proposal. The session-start hook tells the agent when proposals wait for review.
+
+Example, with the Claude Code CLI:
+
+```yaml
+condense-agent: claude -p
+```
+
+Warning: `claude -p` sends the plaintext of your memories to the Anthropic API. A local model keeps them on the machine. Muninn sends memories wherever the agent command sends them. Choose the command with this in mind.
+
+`muninn purge` refuses a memory that a synopsis replaces, until you purge the synopsis in the same call. A synopsis is a proposal, an approved merge or a rejected proposal. See [ADR 0007](docs/adr/0007-condense-agent-as-external-command.md).
 
 ## Security and known limits
 

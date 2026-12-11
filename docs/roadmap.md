@@ -8,16 +8,9 @@ Record agent sessions locally (harness hooks) and distill lessons from them, fil
 `status=candidate`, `source=distilled` memories for human review. Schema already
 reserves these values; search only returns `approved`.
 
-## Condensing memories with a local agent
-
-Retention shipped: `muninn condense` archives memories that nobody recalled for a long time.
-The agent-based merge step is still open. The design is in
-[the condense design](superpowers/specs/2026-12-11-condense-design.md) (Plan B) and
-[ADR 0007](adr/0007-condense-agent-as-external-command.md).
-
 ## Recurring topics and OKF bundles for org reuse
 
-Follow-up to condensing. Lessons that recur across projects and people are
+Builds on `muninn condense`, which already groups similar memories. Lessons that recur across projects and people are
 organisation knowledge and belong somewhere everyone's agents can read them,
 not only in each user's private store.
 

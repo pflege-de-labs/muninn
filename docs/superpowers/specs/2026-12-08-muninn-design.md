@@ -275,12 +275,11 @@ sync-interval: 5m               # keys are hyphenated: they map to CLI flags
 
 ## Later: session recording and distilling
 
-Not built in v1. Reserved so it can be added without a migration of meaning:
-`source=distilled`, `status=candidate|rejected`, search returning only `approved`.
-A later `muninn record` (harness hooks writing traces locally) and `muninn distill`
-(drafting lessons from traces, using the agent itself or a local model) would file
-candidates; a review command/MCP tool approves them. No config switch is added until
-the feature exists.
+Session recording is not built. `muninn condense` now ships candidates and the review flow:
+`status=candidate|rejected`, `source=distilled`, `muninn review`, `approve` and `reject`.
+Search still returns only `approved`. A later `muninn record` (harness hooks writing traces
+locally) and `muninn distill` (drafting lessons from traces) can file candidates the same way
+and reuse the review commands. See `2026-12-11-condense-design.md`.
 
 ## Known limits (documented in README)
 
