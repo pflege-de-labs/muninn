@@ -49,6 +49,9 @@ func fakeAgent(mode string) int {
 		fmt.Println("} then {")
 	case "big":
 		fmt.Print("{" + strings.Repeat("x", maxStdout) + "}")
+	case "noisy":
+		fmt.Fprint(os.Stderr, strings.Repeat("e", 2*maxStderr))
+		fmt.Println(`{"merge":[],"archive":[]}`)
 	case "fail":
 		fmt.Fprintln(os.Stderr, "boom")
 		return 1
@@ -156,8 +159,21 @@ func TestAskTimeoutKillsChildren(t *testing.T) {
 	}
 }
 
+func TestAskNoisyStderrOK(t *testing.T) {
+	if _, err := Ask(context.Background(), agentCmd(t, "noisy"), testCluster()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAskOversizeStdout(t *testing.T) {
+	_, err := Ask(context.Background(), agentCmd(t, "big"), testCluster())
+	if err == nil || !strings.Contains(err.Error(), "exceeds") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
 func TestAskBadAnswers(t *testing.T) {
-	for _, mode := range []string{"nobraces", "reversed", "big"} {
+	for _, mode := range []string{"nobraces", "reversed"} {
 		if _, err := Ask(context.Background(), agentCmd(t, mode), testCluster()); err == nil {
 			t.Errorf("%s: want error", mode)
 		}

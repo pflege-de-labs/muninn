@@ -30,12 +30,13 @@ type capWriter struct {
 }
 
 func (w *capWriter) Write(p []byte) (int, error) {
-	if room := w.max - w.buf.Len(); len(p) > room {
+	n := len(p) // report full length, a short write would fail io.Copy
+	if room := w.max - w.buf.Len(); n > room {
 		w.overflow = true
 		p = p[:room]
 	}
 	w.buf.Write(p)
-	return len(p), nil
+	return n, nil
 }
 
 type Merge struct {
