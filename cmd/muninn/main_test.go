@@ -367,3 +367,11 @@ func TestShowRecords(t *testing.T) {
 		t.Fatalf("show not recorded: %v", r)
 	}
 }
+
+func TestMCPDisabledInsideCondenseAgent(t *testing.T) {
+	h := newHome(t)
+	h.env["MUNINN_CONDENSE_AGENT"] = "1"
+	if _, _, err := run([]string{"mcp"}, h.env); err == nil || err.Error() != "muninn mcp is disabled inside the condense agent" {
+		t.Fatalf("err = %v", err)
+	}
+}

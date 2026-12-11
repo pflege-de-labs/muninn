@@ -56,7 +56,13 @@ func oneLine(s string) string {
 	return strings.NewReplacer("<", "‹", ">", "›").Replace(s)
 }
 
+// inCondenseAgent is true in the agent muninn condense runs, which must not see memories through hooks or MCP.
+func inCondenseAgent(r *rt) bool { return r.env("MUNINN_CONDENSE_AGENT") == "1" }
+
 func (c *HookSessionStartCmd) Run(g *Globals, r *rt) error {
+	if inCondenseAgent(r) {
+		return nil
+	}
 	return failOpen(r, c.run(g, r))
 }
 
@@ -141,6 +147,9 @@ func (c *HookSessionStartCmd) run(g *Globals, r *rt) error {
 const stopReason = "muninn: before you stop, check whether this turn taught something worth keeping for future sessions: a non-obvious fix, a user correction, or a project convention. If so, search with memory_search, then save it with memory_save or update the existing memory with memory_update. Never store secrets, credentials or personal data. If nothing is worth keeping, stop without mentioning this."
 
 func (c *HookStopCmd) Run(g *Globals, r *rt) error {
+	if inCondenseAgent(r) {
+		return nil
+	}
 	return failOpen(r, c.run(r))
 }
 

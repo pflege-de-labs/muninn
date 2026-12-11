@@ -184,7 +184,7 @@ Run `muninn condense` to archive memories that nobody recalled for `archive-afte
 - `muninn condense --dry-run` syncs and lists what a real run archives. It changes nothing.
 - `muninn condense` archives in all projects. `muninn list --archived` shows only the current scope. Add `--scope all` to see every archived memory.
 - You cannot edit an archived memory. Run `muninn restore <id>` first.
-- Upgrade every machine and restart its running `muninn mcp` processes before you run `muninn condense` or `muninn restore`. Older binaries record no recalls and drop keep.
+- Upgrade every machine and restart its running `muninn mcp` processes before you run `muninn condense`, `restore`, `review`, `approve` or `purge`. Older binaries record no recalls and drop keep.
 
 ## Condensing
 
@@ -194,7 +194,7 @@ Set `condense-agent` to let `muninn condense` merge similar memories. Without it
 2. It then groups similar memories. A group never holds memories of two projects. Global memories form their own group.
 3. For each group, it runs the agent with `sh -c`. The agent reads a prompt and the group as JSON on stdin and writes JSON on stdout. A run ends after 5 minutes, and muninn caps the output.
 4. muninn checks the answer strictly. A group with a bad answer is reported and skipped. The other groups go on.
-5. `--max-clusters` limits the groups per run (default 20). `--dry-run` shows the proposals and saves nothing.
+5. `--max-clusters` limits the groups per run (default 20). `--dry-run` shows the proposals and saves nothing. It still sends the memories to the agent, so it is not an offline check.
 
 The agent can do two things:
 
@@ -205,17 +205,21 @@ Review the proposals:
 
 ```sh
 muninn review          # proposals, each with the memories it replaces
-muninn approve <id>    # approve the proposal; the replaced memories are archived
+muninn approve <id>    # approve the proposal and archive the memories it replaces
 muninn reject <id>     # keep a record, so muninn does not propose the same merge again
 ```
 
 `muninn approve` archives the replaced memories with the reason `merged into <id>`. It refuses if one of them changed after the proposal. The session-start hook tells the agent when proposals wait for review.
 
+If one machine approves a proposal and another rejects it before they sync, the later decision wins. The other decision shows as a conflict, and the replaced memories stay archived.
+
 Example, with the Claude Code CLI:
 
 ```yaml
-condense-agent: claude -p
+condense-agent: claude -p --safe-mode --strict-mcp-config --tools ""
 ```
+
+These flags turn off tools, MCP servers, hooks and other customizations, because the agent reads memory text that can contain instructions. Muninn also runs the agent in the temp directory and turns off its own hooks and MCP server there.
 
 Warning: `claude -p` sends the plaintext of your memories to the Anthropic API. A local model keeps them on the machine. Muninn sends memories wherever the agent command sends them. Choose the command with this in mind.
 

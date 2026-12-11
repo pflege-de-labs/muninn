@@ -207,3 +207,35 @@ func TestCondenseDryRunProposal(t *testing.T) {
 		t.Fatal(out)
 	}
 }
+
+func TestReviewListsDeletedReplaced(t *testing.T) {
+	h := newHome(t)
+	ids := addPodman(h)
+	h.run("condense", agentFlag(t))
+	h.run("rm", ids[0])
+	if rev := h.run("review"); !strings.Contains(rev, "replaces "+ids[0]+" (deleted)") || strings.Count(rev, "podman machine start") != 1 {
+		t.Fatal(rev)
+	}
+}
+
+func TestApproveRejectUnknownID(t *testing.T) {
+	h := newHome(t)
+	for _, cmd := range []string{"approve", "reject"} {
+		if _, _, err := run([]string{cmd, "nope"}, h.env); err == nil || !strings.Contains(err.Error(), "nope") {
+			t.Fatalf("%s: err = %v", cmd, err)
+		}
+	}
+}
+
+func TestReviewShowsInspectHint(t *testing.T) {
+	h := newHome(t)
+	addPodman(h)
+	h.run("condense", agentFlag(t))
+	cid := candidateID(t, h)
+	if rev := h.run("review"); !strings.Contains(rev, "    inspect with: muninn show "+cid+"\n") {
+		t.Fatal(rev)
+	}
+	if !strings.Contains(h.run("show", cid), "merged synopsis") {
+		t.Fatal("show cannot read the proposal")
+	}
+}

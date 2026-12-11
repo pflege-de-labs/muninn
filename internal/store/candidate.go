@@ -53,7 +53,7 @@ func (s *Store) CreateCandidate(ctx context.Context, n NewMemory, replaces []str
 func candidateTx(ctx context.Context, tx *sql.Tx, id string) (memory.Memory, error) {
 	m, err := getTx(ctx, tx, id)
 	if err != nil {
-		return m, err
+		return m, fmt.Errorf("%s: %w", id, err)
 	}
 	if m.Deleted || m.Status != memory.StatusCandidate {
 		return m, fmt.Errorf("%s is not a candidate", id)
