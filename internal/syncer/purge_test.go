@@ -301,3 +301,60 @@ func TestPurgeRejectsBadIDsWithoutMarker(t *testing.T) {
 		}
 	}
 }
+
+type racePut struct {
+	remote.ObjectStore
+	t   *testing.T
+	s   *Syncer
+	hit bool
+}
+
+func (r *racePut) Put(ctx context.Context, key string, data []byte) error {
+	if _, _, _, ok := ParseSegmentKey(key); ok && !r.hit {
+		r.hit = true
+		putMarker(r.t, r.s, "other-id")
+	}
+	return r.ObjectStore.Put(ctx, key, data)
+}
+
+func TestPurgeDetectsConcurrentPurge(t *testing.T) {
+	rd, id := t.TempDir(), newIdentity(t)
+	a, sa := newMachine(t, rd, id)
+	m := create(t, a, secret)
+	sync(t, sa)
+	sa.Remote = &racePut{ObjectStore: sa.Remote, t: t, s: sa}
+	_, err := sa.Purge(ctx, []string{m.ID})
+	if err == nil || !strings.Contains(err.Error(), "concurrent purge detected") {
+		t.Fatalf("err %v", err)
+	}
+	keys, _ := sa.Remote.List(ctx, purgePrefix)
+	for _, k := range keys {
+		if done, _ := a.PurgeDone(ctx, k); done {
+			t.Fatalf("marker %s marked done", k)
+		}
+	}
+}
+
+func TestPurgeRefusesConflictCopyWithoutMarker(t *testing.T) {
+	rd, id := t.TempDir(), newIdentity(t)
+	a, sa := newMachine(t, rd, id)
+	b, sb := newMachine(t, rd, id)
+	m := create(t, a, "base")
+	sync(t, sa)
+	sync(t, sb)
+	edit(t, a, m.ID, "a")
+	edit(t, b, m.ID, "b")
+	sync(t, sa)
+	sync(t, sb)
+	sync(t, sa)
+	cps, err := b.List(ctx, store.ListFilter{ConflictOf: m.ID})
+	if err != nil || len(cps) != 1 {
+		t.Fatalf("setup %v %v", cps, err)
+	}
+	if _, err := sb.Purge(ctx, []string{cps[0].ID}); err == nil || !strings.Contains(err.Error(), "conflict copy") {
+		t.Fatalf("err %v", err)
+	}
+	if keys, _ := sb.Remote.List(ctx, purgePrefix); len(keys) != 0 {
+		t.Fatalf("marker written: %v", keys)
+	}
+}

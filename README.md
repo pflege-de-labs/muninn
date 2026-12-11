@@ -174,8 +174,10 @@ conflict copy and excluded from search.
 - `muninn rm` only tombstones. Old content stays in encrypted remote segments.
 - `muninn purge` removes the content from the local database and from every remote
   segment. Without `--yes`, it only lists what goes. Other machines scrub at their next
-  sync. Upgrade every machine before a purge. If a segment rewrite fails, rerun
-  `muninn purge --yes`. S3 object versions, folder-sync history and backups keep old
+  sync. Upgrade every machine before a purge, then restart its running `muninn mcp`
+  processes, because an old process keeps old code with no marker handling. Run one
+  purge at a time. If a segment rewrite fails or muninn reports a concurrent purge,
+  rerun `muninn purge --yes`. S3 object versions, folder-sync history and backups keep old
   copies. See [ADR 0005](docs/adr/0005-purge-rewrites-every-machines-segments.md).
 - Copying or restoring `muninn.db` onto another machine copies its machine id. Sync then
   refuses to push ("machine id ... already used by other history"); run
@@ -185,7 +187,9 @@ conflict copy and excluded from search.
   age.key" or "not pushing: ... copy age.key"): delete `<remote>/recipient`, run
   `muninn sync` on a machine with the correct key, delete the `<remote>/ops/<machine-id>/`
   folder its error names (unreadable with the correct key anyway), and sync again to
-  re-claim the remote. On the machine that had the wrong key: copy the correct
+  re-claim the remote. Also delete any `<remote>/purges/` markers that the wrong-key
+  machine wrote, because a marker the other machines cannot decrypt stops their sync.
+  On the machine that had the wrong key: copy the correct
   `age.key`, run `muninn reidentify` before its next sync, and restart its `muninn mcp`
   processes; otherwise peers wait forever for its deleted ops. If it already synced,
   delete its old `ops/<machine-id>/` folder again, then reidentify.

@@ -173,6 +173,9 @@ func (s *Syncer) Purge(ctx context.Context, ids []string) (PurgeResult, error) {
 	if len(ids) == 0 || slices.Contains(ids, "") {
 		return PurgeResult{}, errors.New("purge: ids must be non-empty")
 	}
+	if _, _, err := s.Store.PurgeTargets(ctx, ids); err != nil {
+		return PurgeResult{}, err
+	}
 	unlock, skipped, err := s.begin(ctx)
 	if err != nil {
 		return PurgeResult{}, err
@@ -183,6 +186,10 @@ func (s *Syncer) Purge(ctx context.Context, ids []string) (PurgeResult, error) {
 	defer unlock()
 	if err := s.applyPurges(ctx); err != nil {
 		return PurgeResult{}, err
+	}
+	before, err := s.Remote.List(ctx, purgePrefix)
+	if err != nil {
+		return PurgeResult{}, fmt.Errorf("list purge markers: %w", err)
 	}
 	data, err := encodeMarker(ids, s.Identity.Recipient())
 	if err != nil {
@@ -218,6 +225,16 @@ func (s *Syncer) Purge(ctx context.Context, ids []string) (PurgeResult, error) {
 	res.Rewritten, err = s.rewrite(ctx, keys, idSet)
 	if err != nil {
 		return res, err
+	}
+	after, err := s.Remote.List(ctx, purgePrefix)
+	if err != nil {
+		return res, fmt.Errorf("list purge markers: %w", err)
+	}
+	// A parallel purge can rewrite a segment from stale content, so its ids may be back.
+	for _, k := range after {
+		if k != key && ParsePurgeKey(k) && !slices.Contains(before, k) {
+			return res, errors.New("concurrent purge detected; rerun muninn purge --yes")
+		}
 	}
 	return res, s.Store.MarkPurgeDone(ctx, key)
 }

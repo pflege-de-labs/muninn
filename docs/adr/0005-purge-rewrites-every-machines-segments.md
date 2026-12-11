@@ -31,5 +31,7 @@ as a tombstone.
 * Bad: a peer that pushes during a purge can put content back. Its own rewrite at the
   next sync removes it again, so the remote is clean only after every live machine
   synced once.
-* Bad: two machines can rewrite the same segment at the same time. Both write
-  equivalent content, so the last write wins without harm.
+* Bad: two machines can rewrite the same segment at the same time. For purges of
+  different ids, the last writer can put the other purge's content back. `Syncer.Purge`
+  detects a second marker that appears during its run and asks for a rerun. Only a
+  remote lock or a conditional put closes this fully.

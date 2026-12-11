@@ -1,10 +1,13 @@
 package main
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/pflege-de-labs/muninn/internal/store"
 )
 
 func addSecret(h *home) string {
@@ -73,4 +76,30 @@ func TestTwoHomesPurge(t *testing.T) {
 	if _, _, err := run([]string{"show", id}, b.env); err == nil {
 		t.Fatal("b still has the memory")
 	}
+}
+
+func TestPurgeConflictCopyRefused(t *testing.T) {
+	h := newHome(t)
+	id := addSecret(h)
+	st, err := store.Open(h.dbPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ms, _ := st.List(context.Background(), store.ListFilter{})
+	m := ms[0]
+	m.Version, m.UpdatedBy, m.BaseVersion, m.Title = m.Version+1, "other", 0, "remote edit"
+	if _, err := st.ApplyRemote(context.Background(), "other", 1, []store.Op{{Seq: 1, Memory: m}}); err != nil {
+		t.Fatal(err)
+	}
+	cps, _ := st.List(context.Background(), store.ListFilter{ConflictOf: id})
+	st.Close()
+	if len(cps) != 1 {
+		t.Fatalf("setup: %d copies", len(cps))
+	}
+	_, _, err = run([]string{"purge", "--yes", cps[0].ID}, h.env)
+	if err == nil || !strings.Contains(err.Error(), "purge "+id) {
+		t.Fatal(err)
+	}
+	h.run("show", id)
+	h.run("show", cps[0].ID)
 }

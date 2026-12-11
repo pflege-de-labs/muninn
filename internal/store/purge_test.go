@@ -224,3 +224,62 @@ func TestPurgeScrubsDBFile(t *testing.T) {
 		t.Fatalf("secret survives: db=%v wal=%v", bytes.Contains(db, []byte(secret)), bytes.Contains(wal, []byte(secret)))
 	}
 }
+
+func TestPurgeScrubsPagesFreedBeforeUpgrade(t *testing.T) {
+	const secret = "zqxsecretvalue"
+	path := filepath.Join(t.TempDir(), "muninn.db")
+	w, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.db.ExecContext(ctx, `PRAGMA secure_delete=0`); err != nil { // the old binary
+		t.Fatal(err)
+	}
+	m, err := w.Create(ctx, NewMemory{Project: "p", Title: secret, Body: secret, Applicability: "a", Kind: memory.KindGotcha, Source: memory.SourceHuman})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 40; i++ {
+		if _, err := w.Create(ctx, NewMemory{Project: "p", Title: "other", Body: "filler", Applicability: "a", Kind: memory.KindGotcha, Source: memory.SourceHuman}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.Delete(ctx, m.ID); err != nil {
+		t.Fatal(err)
+	}
+	var busy, log, done int
+	if err := w.db.QueryRowContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&busy, &log, &done); err != nil {
+		t.Fatal(err)
+	}
+	w.Close()
+	if db, _ := os.ReadFile(path); !bytes.Contains(db, []byte(secret)) {
+		t.Fatal("secret not left in free pages; test is blind")
+	}
+	w, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	mustPurge(t, w, m.ID)
+	db, _ := os.ReadFile(path)
+	wal, _ := os.ReadFile(path + "-wal")
+	if bytes.Contains(db, []byte(secret)) || bytes.Contains(wal, []byte(secret)) {
+		t.Fatal("secret survives in free pages")
+	}
+}
+
+func TestPurgeRefusesConflictCopy(t *testing.T) {
+	a, b, id := concurrentEdit(t)
+	exchange(t, a, b)
+	cp := oneCopy(t, a, b)
+	want := cp.ID + " is a conflict copy of " + id + ": purge " + id
+	if _, _, err := b.PurgeTargets(ctx, []string{cp.ID}); err == nil || err.Error() != want {
+		t.Fatalf("PurgeTargets: %v", err)
+	}
+	if _, err := b.Purge(ctx, []string{cp.ID}); err == nil || err.Error() != want {
+		t.Fatalf("Purge: %v", err)
+	}
+	if _, err := b.Get(ctx, cp.ID); err != nil {
+		t.Fatal(err)
+	}
+}

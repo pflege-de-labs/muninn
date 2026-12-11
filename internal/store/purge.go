@@ -54,6 +54,9 @@ func (s *Store) PurgeTargets(ctx context.Context, ids []string) (rows []memory.M
 		if err != nil {
 			return nil, nil, err
 		}
+		if m.ConflictOf != "" && slices.Contains(ids, m.ID) {
+			return nil, nil, fmt.Errorf("%s is a conflict copy of %s: purge %s", m.ID, m.ConflictOf, m.ConflictOf)
+		}
 		rows = append(rows, m)
 		have[m.ID] = true
 	}
@@ -82,6 +85,10 @@ func (s *Store) Purge(ctx context.Context, ids []string) (res PurgeResult, err e
 	}
 	if len(ids) == 0 {
 		return res, nil
+	}
+	// The losing edit's op keeps the text under the original id, so a copy id cannot be purged alone.
+	if _, _, err := s.PurgeTargets(ctx, ids); err != nil {
+		return res, err
 	}
 	in, args := inList(ids)
 	args2 := slices.Concat(args, args)
@@ -157,9 +164,13 @@ func (s *Store) Purge(ctx context.Context, ids []string) (res PurgeResult, err e
 	return res, s.scrub(ctx)
 }
 
-// scrub drops freed FTS segments and the WAL so deleted content leaves the files.
+// scrub drops freed FTS segments, free pages and the WAL so deleted content leaves the files.
 func (s *Store) scrub(ctx context.Context) error {
 	if _, err := s.db.ExecContext(ctx, `INSERT INTO memories_fts(memories_fts) VALUES('optimize')`); err != nil {
+		return err
+	}
+	// Pages freed by an older binary (secure_delete off) still hold content; VACUUM rewrites the file.
+	if _, err := s.db.ExecContext(ctx, `VACUUM`); err != nil {
 		return err
 	}
 	var busy, log, done int
