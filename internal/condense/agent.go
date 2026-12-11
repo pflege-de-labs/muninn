@@ -6,10 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/pflege-de-labs/muninn/internal/memory"
 )
@@ -18,8 +21,9 @@ import (
 var agentTimeout = 5 * time.Minute
 
 const (
-	maxStdout = 1 << 20
-	maxStderr = 64 << 10
+	maxStdout     = 1 << 20
+	maxStderr     = 64 << 10
+	maxReasonRune = 200
 )
 
 // capWriter keeps the first max bytes and drops the rest so a runaway agent cannot exhaust memory.
@@ -84,6 +88,9 @@ func Ask(ctx context.Context, command string, cluster []memory.Memory) (Proposal
 	// #nosec G204 -- running the user's configured condense-agent is the feature
 	cmd := exec.CommandContext(ctx, "sh", "-c", command)
 	cmd.Stdin = strings.NewReader(prompt + string(js))
+	// keep the agent out of the user's project setup and muninn's own hooks and MCP server
+	cmd.Dir = os.TempDir()
+	cmd.Env = append(os.Environ(), "MUNINN_CONDENSE_AGENT=1")
 	// own process group so the timeout also kills children the shell forked
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
@@ -95,7 +102,14 @@ func Ask(ctx context.Context, command string, cluster []memory.Memory) (Proposal
 		if len(msg) > 500 {
 			msg = msg[:500]
 		}
-		return Proposal{}, fmt.Errorf("condense-agent: %w: %s", err, bytes.TrimSpace(msg))
+		// the excerpt goes to the terminal, so agent output must not carry escape sequences
+		clean := strings.Map(func(r rune) rune {
+			if unicode.IsControl(r) {
+				return ' '
+			}
+			return r
+		}, string(msg))
+		return Proposal{}, fmt.Errorf("condense-agent: %w: %s", err, strings.TrimSpace(clean))
 	}
 	if stdout.overflow {
 		return Proposal{}, fmt.Errorf("condense-agent: answer exceeds %d bytes", maxStdout)
@@ -155,6 +169,13 @@ func Check(p Proposal, cluster []memory.Memory) error {
 		}
 		if strings.TrimSpace(a.Reason) == "" {
 			return fmt.Errorf("archive %d: reason is empty", i)
+		}
+		if utf8.RuneCountInString(a.Reason) > maxReasonRune {
+			return fmt.Errorf("archive %d: reason is longer than %d characters", i, maxReasonRune)
+		}
+		// the reason is printed to the terminal and stored as the archive reason
+		if strings.ContainsFunc(a.Reason, unicode.IsControl) {
+			return fmt.Errorf("archive %d: reason has control characters", i)
 		}
 	}
 	return nil

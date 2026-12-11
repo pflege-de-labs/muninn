@@ -7,9 +7,11 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+	"unicode"
 
 	"github.com/pflege-de-labs/muninn/internal/memory"
 	"github.com/pflege-de-labs/muninn/internal/store"
@@ -69,6 +71,24 @@ func fakeAgent(mode string) int {
 	case "fail":
 		fmt.Fprintln(os.Stderr, "boom")
 		return 1
+	case "ansi":
+		fmt.Fprint(os.Stderr, "\x1b[2Jbo\x07om\n")
+		return 1
+	case "env":
+		wd, _ := os.Getwd()
+		fmt.Printf(`{"merge":[],"archive":[{"id":%q,"reason":%q}]}`, wd, os.Getenv("MUNINN_CONDENSE_AGENT"))
+	case "none":
+		fmt.Println(`{"merge":[],"archive":[]}`)
+	case "keep-first":
+		// restore sets keep after clustering, so only a write-time check sees it
+		st, err := store.Open(os.Getenv("MUNINN_TEST_DB"))
+		if err != nil {
+			return 1
+		}
+		_, _ = st.Archive(context.Background(), cl[0].ID, "x")
+		_, _ = st.Restore(context.Background(), cl[0].ID)
+		_ = st.Close()
+		fmt.Printf(`{"merge":[],"archive":[{"id":%q,"reason":"dup"}]}`, cl[0].ID)
 	}
 	return 0
 }
@@ -148,13 +168,16 @@ func TestValidateRejects(t *testing.T) {
 		"blank reason":    {Archive: []Archive{{ID: "c", Reason: " \t"}}},
 		"archive twice":   {Archive: []Archive{{ID: "c", Reason: "r"}, {ID: "c", Reason: "r"}}},
 		"archive unknown": {Archive: []Archive{{ID: "q", Reason: "r"}}},
+		"long reason":     {Archive: []Archive{{ID: "c", Reason: strings.Repeat("é", 201)}}},
+		"control reason":  {Archive: []Archive{{ID: "c", Reason: "old\x1b[31m"}}},
+		"newline reason":  {Archive: []Archive{{ID: "c", Reason: "old\nnew"}}},
 	}
 	for name, p := range cases {
 		if err := Check(p, testCluster()); err == nil {
 			t.Errorf("%s: want error", name)
 		}
 	}
-	if err := Check(Proposal{Merge: []Merge{ok()}, Archive: []Archive{{ID: "c", Reason: "old"}}}, testCluster()); err != nil {
+	if err := Check(Proposal{Merge: []Merge{ok()}, Archive: []Archive{{ID: "c", Reason: strings.Repeat("é", 200)}}}, testCluster()); err != nil {
 		t.Errorf("valid: %v", err)
 	}
 }
@@ -191,5 +214,24 @@ func TestAskBadAnswers(t *testing.T) {
 		if _, err := Ask(context.Background(), agentCmd(t, mode), testCluster()); err == nil {
 			t.Errorf("%s: want error", mode)
 		}
+	}
+}
+
+func TestAskStripsControlCharsFromStderr(t *testing.T) {
+	_, err := Ask(context.Background(), agentCmd(t, "ansi"), testCluster())
+	if err == nil || strings.ContainsFunc(err.Error(), unicode.IsControl) || !strings.Contains(err.Error(), "[2Jbo om") {
+		t.Fatalf("err = %q", err)
+	}
+}
+
+func TestAskNeutralDirAndMarker(t *testing.T) {
+	p, err := Ask(context.Background(), agentCmd(t, "env"), testCluster())
+	if err != nil || len(p.Archive) != 1 {
+		t.Fatalf("p=%+v err=%v", p, err)
+	}
+	want, _ := filepath.EvalSymlinks(os.TempDir())
+	got, _ := filepath.EvalSymlinks(p.Archive[0].ID)
+	if got != want || p.Archive[0].Reason != "1" {
+		t.Fatalf("dir %q want %q, MUNINN_CONDENSE_AGENT=%q", got, want, p.Archive[0].Reason)
 	}
 }

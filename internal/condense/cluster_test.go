@@ -155,3 +155,13 @@ func TestClustersDeterministic(t *testing.T) {
 		}
 	}
 }
+
+func TestClustersIgnoreStopwords(t *testing.T) {
+	st := open(t)
+	add(t, st, "p", "use the cache for builds")
+	add(t, st, "p", "use the lock for deploys")
+	cl, err := Clusters(context.Background(), st, 10)
+	if err != nil || len(cl) != 0 {
+		t.Fatalf("got %v, %v", ids(cl), err)
+	}
+}

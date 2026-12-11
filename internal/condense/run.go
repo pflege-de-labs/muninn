@@ -48,10 +48,12 @@ func Run(ctx context.Context, st *store.Store, o Options) (Report, error) {
 		for _, m := range cl {
 			byID[m.ID] = m
 		}
+		proposed := 0
 		for _, mg := range p.Merge {
 			if slices.ContainsFunc(rejected, func(r []string) bool { return slices.Equal(r, sorted(mg.Replaces)) }) {
 				continue
 			}
+			proposed++
 			kind, _ := memory.ParseKind(mg.Kind) // Check validated it
 			n := store.NewMemory{Project: cl[0].Project, Title: mg.Title, Body: mg.Body, Applicability: mg.Applicability, Kind: kind, Tags: mg.Tags, Source: memory.SourceDistilled}
 			var c memory.Memory
@@ -66,13 +68,23 @@ func Run(ctx context.Context, st *store.Store, o Options) (Report, error) {
 			}
 			rep.Candidates = append(rep.Candidates, c)
 		}
+		// an untouched cluster is not sent again until one of its memories changes
+		if !o.DryRun && proposed == 0 && len(p.Archive) == 0 {
+			if err := st.MarkUntouched(ctx, signature(cl)); err != nil {
+				return rep, err
+			}
+		}
 		for _, a := range p.Archive {
 			if byID[a.ID].Keep {
 				continue
 			}
 			if !o.DryRun {
-				if _, err := st.Archive(ctx, a.ID, a.Reason); err != nil {
+				_, ok, err := st.ArchiveUnlessKept(ctx, a.ID, a.Reason)
+				if err != nil {
 					rep.Skipped = append(rep.Skipped, fmt.Errorf("archive %s: %w", a.ID, err))
+					continue
+				}
+				if !ok {
 					continue
 				}
 			}

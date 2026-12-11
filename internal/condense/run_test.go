@@ -116,3 +116,74 @@ func TestRunDryRunArchivesNothing(t *testing.T) {
 		t.Fatalf("%+v %+v", rep, ar)
 	}
 }
+
+func clusterCount(t *testing.T, st *store.Store) int {
+	t.Helper()
+	cl, err := Clusters(context.Background(), st, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return len(cl)
+}
+
+func TestRunRemembersUntouchedClusters(t *testing.T) {
+	st := open(t)
+	ctx := context.Background()
+	all := podman(t, st, "p")
+	agent := agentCmd(t, "none")
+	if _, err := Run(ctx, st, Options{Agent: agent, MaxClusters: 5, DryRun: true}); err != nil || clusterCount(t, st) != 1 {
+		t.Fatalf("dry run recorded the cluster: %v", err)
+	}
+	if _, err := Run(ctx, st, Options{Agent: agent, MaxClusters: 5}); err != nil {
+		t.Fatal(err)
+	}
+	if n := clusterCount(t, st); n != 0 {
+		t.Fatalf("untouched cluster proposed again: %d", n)
+	}
+	body := "changed"
+	if _, err := st.Update(ctx, all[0], store.Patch{Body: &body}); err != nil {
+		t.Fatal(err)
+	}
+	if n := clusterCount(t, st); n != 1 {
+		t.Fatalf("edited cluster not proposed: %d", n)
+	}
+}
+
+func TestRunRemembersClusterWithOnlyRejectedMerges(t *testing.T) {
+	st := open(t)
+	ctx := context.Background()
+	all := podman(t, st, "p")
+	c, err := st.CreateCandidate(ctx, store.NewMemory{Project: "p", Title: "m", Body: "b", Applicability: "a", Kind: memory.KindGotcha}, all[:2])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Reject(ctx, c.ID); err != nil {
+		t.Fatal(err)
+	}
+	rep, err := Run(ctx, st, Options{Agent: agentCmd(t, "merge-first-two"), MaxClusters: 5})
+	if err != nil || len(rep.Candidates) != 0 {
+		t.Fatalf("%+v %v", rep, err)
+	}
+	if n := clusterCount(t, st); n != 0 {
+		t.Fatalf("cluster proposed again: %d", n)
+	}
+}
+
+func TestRunArchiveRechecksKeep(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(dir + "/m.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	podman(t, st, "p")
+	t.Setenv("MUNINN_TEST_DB", dir+"/m.db")
+	rep, err := Run(context.Background(), st, Options{Agent: agentCmd(t, "keep-first"), MaxClusters: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ar, _ := st.List(context.Background(), store.ListFilter{Status: memory.StatusArchived})
+	if len(rep.Archived) != 0 || len(ar) != 0 {
+		t.Fatalf("%+v %+v", rep, ar)
+	}
+}

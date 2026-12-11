@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -125,4 +126,24 @@ func (s *Store) PendingReplaced(ctx context.Context) (map[string]bool, error) {
 		}
 	}
 	return out, nil
+}
+
+// UntouchedClusters returns the signatures of clusters the agent left alone; local only, never synced.
+func (s *Store) UntouchedClusters(ctx context.Context) ([]string, error) {
+	var v string
+	err := s.db.QueryRowContext(ctx, `SELECT value FROM meta WHERE key='condense_untouched'`).Scan(&v)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	return out, json.Unmarshal([]byte(v), &out)
+}
+
+func (s *Store) MarkUntouched(ctx context.Context, sig string) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES ('condense_untouched', json_array(?))
+		ON CONFLICT(key) DO UPDATE SET value=json_insert(value, '$[#]', ?)`, sig, sig)
+	return err
 }

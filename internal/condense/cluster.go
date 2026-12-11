@@ -4,6 +4,7 @@ package condense
 import (
 	"context"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -12,6 +13,25 @@ import (
 )
 
 const clusterSize = 6
+
+// stopwords carry no topic, so a shared one must not count as overlap.
+var stopwords = map[string]bool{}
+
+func init() {
+	for _, w := range strings.Fields(`the and for not with from this that are was use when into via does has have its can will all any but you your our out set`) {
+		stopwords[w] = true
+	}
+}
+
+// signature changes when any member changes, so an edited cluster is proposed again.
+func signature(cl []memory.Memory) string {
+	s := make([]string, len(cl))
+	for i, m := range cl {
+		s[i] = m.ID + ":" + strconv.FormatInt(m.Version, 10)
+	}
+	slices.Sort(s)
+	return strings.Join(s, ",")
+}
 
 // Clusters groups overlapping approved memories, never across projects, at most max clusters.
 func Clusters(ctx context.Context, st *store.Store, max int) ([][]memory.Memory, error) {
@@ -30,6 +50,10 @@ func Clusters(ctx context.Context, st *store.Store, max int) ([][]memory.Memory,
 		return nil, err
 	}
 	rejected, err := st.RejectedSets(ctx)
+	if err != nil {
+		return nil, err
+	}
+	untouched, err := st.UntouchedClusters(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -55,7 +79,7 @@ func Clusters(ctx context.Context, st *store.Store, max int) ([][]memory.Memory,
 			set[i] = c.ID
 		}
 		slices.Sort(set)
-		if slices.ContainsFunc(rejected, func(r []string) bool { return slices.Equal(r, set) }) {
+		if slices.ContainsFunc(rejected, func(r []string) bool { return slices.Equal(r, set) }) || slices.Contains(untouched, signature(cl)) {
 			continue
 		}
 		for _, c := range cl {
@@ -66,7 +90,7 @@ func Clusters(ctx context.Context, st *store.Store, max int) ([][]memory.Memory,
 	return out, nil
 }
 
-// related ranks same-project memories by distinct title/tag words shared with m (needs 2+).
+// related ranks same-project memories by how many of m's distinct title and tag words match them (needs 2+); matches come from title, tags and body.
 // Search ANDs all words and only falls back to OR when nothing matches, so a full title finds just itself.
 func related(ctx context.Context, st *store.Store, m memory.Memory, skip func(string) bool) ([]memory.Memory, error) {
 	words := strings.FieldsFunc(strings.ToLower(m.Title+" "+strings.Join(m.Tags, " ")), func(r rune) bool {
@@ -77,9 +101,10 @@ func related(ctx context.Context, st *store.Store, m memory.Memory, skip func(st
 	score := map[string]int{}
 	byID := map[string]memory.Memory{}
 	for _, w := range words {
-		if len(w) < 3 {
+		if len(w) < 3 || stopwords[w] {
 			continue
 		}
+		// shortcut: one search per word with Search's 50-hit cap, a common word can miss rows, switch to a token index if clusters look wrong
 		hits, err := st.Search(ctx, store.SearchQuery{Text: w, Projects: []string{m.Project}, Limit: 50})
 		if err != nil {
 			return nil, err
