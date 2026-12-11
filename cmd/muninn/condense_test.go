@@ -125,3 +125,76 @@ func TestCondenseRejectsZeroArchiveAfter(t *testing.T) {
 		t.Fatal("archived with archive-after 0")
 	}
 }
+
+func addPodman(h *home) []string {
+	var ids []string
+	for _, w := range []string{"fails", "hangs", "stalls"} {
+		ids = append(ids, strings.TrimSpace(h.run("add", "--project", "p", "--title", "podman machine start "+w, "--kind", "gotcha", "--applicability", "containers", "--body", "podman machine start "+w)))
+	}
+	return ids
+}
+
+func agentFlag(t *testing.T) string {
+	t.Setenv("MUNINN_TEST_AGENT", "1")
+	return "--condense-agent='" + os.Args[0] + "'"
+}
+
+func TestCondenseNoAgent(t *testing.T) {
+	h := newHome(t)
+	if out := h.run("condense"); !strings.Contains(out, "no condense-agent configured") {
+		t.Fatal(out)
+	}
+}
+
+func TestCondenseProposesMerge(t *testing.T) {
+	h := newHome(t)
+	addPodman(h)
+	out := h.run("condense", agentFlag(t))
+	if !strings.Contains(out, "muninn review") {
+		t.Fatal(out)
+	}
+	rev := h.run("review")
+	if strings.Count(rev, "merged synopsis") != 1 || strings.Count(rev, "podman machine start") != 2 {
+		t.Fatal(rev)
+	}
+}
+
+func candidateID(t *testing.T, h *home) string {
+	t.Helper()
+	f := strings.Fields(h.run("review"))
+	if len(f) == 0 {
+		t.Fatal("no proposals")
+	}
+	return f[0]
+}
+
+func TestApproveFlow(t *testing.T) {
+	h := newHome(t)
+	addPodman(h)
+	h.run("condense", agentFlag(t))
+	out := h.run("approve", candidateID(t, h))
+	if !strings.Contains(out, "merged synopsis") {
+		t.Fatal(out)
+	}
+	if s := h.run("search", "--project", "p", "synopsis"); !strings.Contains(s, "merged synopsis") {
+		t.Fatal(s)
+	}
+	if strings.Contains(h.run("search", "--project", "p", "fails"), "podman machine start fails") {
+		t.Fatal("replaced memory still found")
+	}
+	if !strings.Contains(h.run("list", "--project", "p", "--archived"), "merged into") {
+		t.Fatal("replaced memories not archived")
+	}
+}
+
+func TestRejectedNotProposedAgain(t *testing.T) {
+	h := newHome(t)
+	addPodman(h)
+	flag := agentFlag(t)
+	h.run("condense", flag)
+	h.run("reject", candidateID(t, h))
+	h.run("condense", flag)
+	if out := h.run("review"); !strings.Contains(out, "no proposals") {
+		t.Fatal(out)
+	}
+}

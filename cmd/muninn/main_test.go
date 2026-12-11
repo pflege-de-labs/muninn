@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -22,7 +24,22 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(0)
 	}
+	if os.Getenv("MUNINN_TEST_AGENT") != "" {
+		os.Exit(testAgent())
+	}
 	os.Exit(m.Run())
+}
+
+// testAgent answers a merge of the first two ids of the cluster on stdin.
+func testAgent() int {
+	in, _ := io.ReadAll(os.Stdin)
+	_, js, _ := strings.Cut(string(in), "CLUSTER (JSON):\n")
+	var cl []struct{ ID string }
+	if json.Unmarshal([]byte(js), &cl) != nil || len(cl) < 2 {
+		return 1
+	}
+	fmt.Printf(`{"merge":[{"replaces":[%q,%q],"title":"merged synopsis","body":"b","applicability":"a","kind":"gotcha","tags":[]}],"archive":[]}`, cl[0].ID, cl[1].ID)
+	return 0
 }
 
 func racingEditor(db, id, draft string) error {

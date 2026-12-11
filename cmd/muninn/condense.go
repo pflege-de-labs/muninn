@@ -4,10 +4,14 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/pflege-de-labs/muninn/internal/condense"
+	"github.com/pflege-de-labs/muninn/internal/store"
 )
 
 type CondenseCmd struct {
-	DryRun bool `help:"Show what would be archived. Syncs, but archives nothing."`
+	DryRun      bool `help:"Show what would be archived or merged. Syncs, but changes nothing."`
+	MaxClusters int  `default:"20" help:"Most groups of overlapping memories to send to the condense-agent."`
 }
 
 func (c *CondenseCmd) Run(g *Globals, r *rt) error {
@@ -64,11 +68,53 @@ func (c *CondenseCmd) Run(g *Globals, r *rt) error {
 	}
 	if c.DryRun {
 		fmt.Fprintf(r.out, "would archive %d memories\n", n)
-		return nil
+	} else {
+		fmt.Fprintf(r.out, "archived %d memories\n", n)
 	}
-	fmt.Fprintf(r.out, "archived %d memories\n", n)
-	if n > 0 {
+	if g.CondenseAgent == "" {
+		fmt.Fprintln(r.out, "no condense-agent configured: only stale memories were archived")
+	} else {
+		rep, err := condense.Run(r.ctx, st, condense.Options{Agent: g.CondenseAgent, MaxClusters: c.MaxClusters, DryRun: c.DryRun})
+		if err != nil {
+			return err
+		}
+		if err := c.report(r, st, rep); err != nil {
+			return err
+		}
+		n += len(rep.Archived)
+		if !c.DryRun {
+			n += len(rep.Candidates)
+		}
+	}
+	if n > 0 && !c.DryRun {
 		return sync()
+	}
+	return nil
+}
+
+func (c *CondenseCmd) report(r *rt, st *store.Store, rep condense.Report) error {
+	verb := ""
+	if c.DryRun {
+		verb = "would "
+	}
+	for _, m := range rep.Candidates {
+		fmt.Fprintf(r.out, "%spropose %s  %s\n", verb, m.ID, m.Title)
+		for _, id := range m.Replaces {
+			o, err := st.Get(r.ctx, id)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(r.out, "    replaces %s\n", o.Title)
+		}
+	}
+	for _, a := range rep.Archived {
+		fmt.Fprintf(r.out, "%sarchive %s\n    %s\n    restore with: muninn restore %s\n", verb, a.ID, a.Reason, a.ID)
+	}
+	for _, err := range rep.Skipped {
+		fmt.Fprintf(r.out, "skipped a group: %v\n", err)
+	}
+	if len(rep.Candidates) > 0 && !c.DryRun {
+		fmt.Fprintln(r.out, "review proposals with: muninn review")
 	}
 	return nil
 }

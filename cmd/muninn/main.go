@@ -22,16 +22,17 @@ import (
 var version = "dev"
 
 type Globals struct {
-	Config       kong.ConfigFlag  `help:"Config file."`
-	Project      string           `help:"Override project id."`
-	Remote       string           `help:"s3://bucket/prefix or file:///path; empty = local only."`
-	S3           remote.S3Config  `embed:"" prefix:"s3-"`
-	SyncInterval time.Duration    `default:"5m" help:"Background sync interval in mcp."`
-	ArchiveAfter time.Duration    `default:"4320h" help:"Archive memories not recalled for this long (muninn condense)."`
-	DataDir      string           `default:"${data_dir}" hidden:""`
-	KeyFile      string           `default:"${key_file}" hidden:""`
-	JSON         bool             `help:"JSON output for read commands."`
-	Version      kong.VersionFlag `help:"Print version."`
+	Config        kong.ConfigFlag  `help:"Config file."`
+	Project       string           `help:"Override project id."`
+	Remote        string           `help:"s3://bucket/prefix or file:///path; empty = local only."`
+	S3            remote.S3Config  `embed:"" prefix:"s3-"`
+	SyncInterval  time.Duration    `default:"5m" help:"Background sync interval in mcp."`
+	ArchiveAfter  time.Duration    `default:"4320h" help:"Archive memories not recalled for this long (muninn condense)."`
+	CondenseAgent string           `help:"Command that condenses memories (stdin: prompt and JSON, stdout: JSON). Sends memories wherever that command sends them."`
+	DataDir       string           `default:"${data_dir}" hidden:""`
+	KeyFile       string           `default:"${key_file}" hidden:""`
+	JSON          bool             `help:"JSON output for read commands."`
+	Version       kong.VersionFlag `help:"Print version."`
 }
 
 type CLI struct {
@@ -49,6 +50,9 @@ type CLI struct {
 	Reidentify ReidentifyCmd `cmd:"" help:"Give this database a new machine id (after copying or restoring it)."`
 	Purge      PurgeCmd      `cmd:"" help:"Remove a memory's content from this machine and the remote (irreversible)."`
 	Condense   CondenseCmd   `cmd:"" help:"Archive memories nobody recalled for archive-after."`
+	Review     ReviewCmd     `cmd:"" help:"List merge proposals from condense."`
+	Approve    ApproveCmd    `cmd:"" help:"Approve a merge proposal and archive the memories it replaces."`
+	Reject     RejectCmd     `cmd:"" help:"Reject a merge proposal; it is not proposed again."`
 	Restore    RestoreCmd    `cmd:"" help:"Bring back an archived memory and never archive it automatically again."`
 	Hook       HookCmd       `cmd:"" help:"Agent harness hooks (read hook JSON on stdin)."`
 	Man        ManCmd        `cmd:"" help:"Print the man page."`

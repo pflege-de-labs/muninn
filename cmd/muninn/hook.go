@@ -94,7 +94,11 @@ func (c *HookSessionStartCmd) run(g *Globals, r *rt) error {
 	if err != nil {
 		return err
 	}
-	if len(ms) == 0 && len(conflicts) == 0 {
+	cands, err := st.List(r.ctx, store.ListFilter{Projects: scopes, Status: memory.StatusCandidate})
+	if err != nil {
+		return err
+	}
+	if len(ms) == 0 && len(conflicts) == 0 && len(cands) == 0 {
 		return nil
 	}
 	more := len(ms) > hookMaxMemList
@@ -125,6 +129,9 @@ func (c *HookSessionStartCmd) run(g *Globals, r *rt) error {
 	}
 	if len(conflicts) > 0 {
 		fmt.Fprintf(&b, "%d open conflict copies need the user's review: tell the user to run \"muninn list --conflicts\".\n", len(conflicts))
+	}
+	if len(cands) > 0 {
+		fmt.Fprintf(&b, "%d merge proposals wait for the user's review: tell the user to run \"muninn review\".\n", len(cands))
 	}
 	b.WriteString("</muninn-memories>\n")
 	_, err = io.WriteString(r.out, b.String())

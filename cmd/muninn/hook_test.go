@@ -234,3 +234,13 @@ func TestHookSessionStartIDSanitizedAndLimit(t *testing.T) {
 		t.Fatalf("limit hint:\n%s", out)
 	}
 }
+
+func TestHookMentionsProposals(t *testing.T) {
+	h := newHome(t)
+	addPodman(h)
+	h.run("condense", agentFlag(t))
+	out, _, err := runIO([]string{"hook", "session-start", "--project", "p"}, h.env, strings.NewReader("{}"))
+	if err != nil || !strings.Contains(out, `"muninn review"`) || !strings.Contains(out, "1 merge proposals") {
+		t.Fatalf("%q %v", out, err)
+	}
+}

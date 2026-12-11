@@ -33,6 +33,8 @@ func fakeAgent(mode string) int {
 	switch mode {
 	case "merge-first-two":
 		fmt.Println(merge(cl[0].ID, cl[1].ID))
+	case "archive-first":
+		fmt.Printf(`{"merge":[],"archive":[{"id":%q,"reason":"dup"}]}`, cl[0].ID)
 	case "bad-id":
 		fmt.Println(merge(cl[0].ID, "nope"))
 	case "prose":
