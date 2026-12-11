@@ -1,6 +1,7 @@
 package syncer
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"slices"
@@ -9,6 +10,7 @@ import (
 
 	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/pflege-de-labs/muninn/internal/remote"
 	"github.com/pflege-de-labs/muninn/internal/store"
 )
 
@@ -177,5 +179,113 @@ func TestPurgeThenRemoteSwitch(t *testing.T) {
 	sync(t, sa)
 	if strings.Contains(remoteText(t, sa), secret) {
 		t.Fatal("secret on new remote")
+	}
+}
+
+type failPut struct {
+	remote.ObjectStore
+	key string
+}
+
+func (f failPut) Put(ctx context.Context, key string, data []byte) error {
+	if key == f.key {
+		return errors.New("put refused")
+	}
+	return f.ObjectStore.Put(ctx, key, data)
+}
+
+func TestPurgeRewritesRetiredMachine(t *testing.T) {
+	rd, id := t.TempDir(), newIdentity(t)
+	a, sa := newMachine(t, rd, id)
+	b, sb := newMachine(t, rd, id)
+	m := create(t, a, secret)
+	sync(t, sa)
+	sync(t, sb)
+	res, err := sb.Purge(ctx, []string{m.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Rewritten != 1 || res.Scanned < 1 || res.Skipped {
+		t.Fatalf("result %+v", res)
+	}
+	if strings.Contains(remoteText(t, sb), secret) {
+		t.Fatal("secret still on remote")
+	}
+	if _, err := b.Get(ctx, m.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("B Get err %v", err)
+	}
+	keys, _ := sb.Remote.List(ctx, purgePrefix)
+	if len(keys) != 1 {
+		t.Fatalf("markers %v", keys)
+	}
+	if done, err := b.PurgeDone(ctx, keys[0]); err != nil || !done {
+		t.Fatalf("PurgeDone %v %v", done, err)
+	}
+}
+
+func TestPurgeRerunAfterFailure(t *testing.T) {
+	rd, id := t.TempDir(), newIdentity(t)
+	a, sa := newMachine(t, rd, id)
+	b, sb := newMachine(t, rd, id)
+	m := create(t, a, secret)
+	sync(t, sa)
+	sync(t, sb)
+	good := sb.Remote
+	aKeys, _ := good.List(ctx, "ops/"+a.MachineID()+"/")
+	sb.Remote = failPut{good, aKeys[0]}
+	if _, err := sb.Purge(ctx, []string{m.ID}); err == nil {
+		t.Fatal("want error")
+	}
+	if !strings.Contains(remoteText(t, sb), secret) {
+		t.Fatal("secret should remain")
+	}
+	keys, _ := good.List(ctx, purgePrefix)
+	if done, err := b.PurgeDone(ctx, keys[0]); err != nil || done {
+		t.Fatalf("PurgeDone %v %v", done, err)
+	}
+	sb.Remote = good
+	if _, err := sb.Purge(ctx, []string{m.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(remoteText(t, sb), secret) {
+		t.Fatal("secret still on remote")
+	}
+}
+
+func TestPurgeSkippedWhenLocked(t *testing.T) {
+	rd, id := t.TempDir(), newIdentity(t)
+	a, sa := newMachine(t, rd, id)
+	b, sb := newMachine(t, rd, id)
+	m := create(t, a, secret)
+	sync(t, sa)
+	sync(t, sb)
+	f, err := TryLock(sb.LockPath)
+	if err != nil || f == nil {
+		t.Fatalf("lock %v %v", f, err)
+	}
+	defer f.Close()
+	res, err := sb.Purge(ctx, []string{m.ID})
+	if err != nil || !res.Skipped {
+		t.Fatalf("res %+v err %v", res, err)
+	}
+	if _, err := b.Get(ctx, m.ID); err != nil {
+		t.Fatalf("row gone: %v", err)
+	}
+}
+
+func TestPeerPendingEditAfterPurge(t *testing.T) {
+	rd, id := t.TempDir(), newIdentity(t)
+	a, sa := newMachine(t, rd, id)
+	b, sb := newMachine(t, rd, id)
+	m := create(t, a, "plain")
+	sync(t, sa)
+	sync(t, sb)
+	edit(t, b, m.ID, secret)
+	if _, err := sa.Purge(ctx, []string{m.ID}); err != nil {
+		t.Fatal(err)
+	}
+	sync(t, sb)
+	if strings.Contains(remoteText(t, sa), secret) {
+		t.Fatal("secret on remote")
 	}
 }

@@ -161,3 +161,59 @@ func (s *Syncer) applyPurges(ctx context.Context) error {
 	}
 	return nil
 }
+
+type PurgeResult struct {
+	Rows, Scanned, Rewritten int
+	Skipped                  bool
+}
+
+// Purge order (marker, local, remote) lets a crash at any point recover by rerun or by the next sync.
+func (s *Syncer) Purge(ctx context.Context, ids []string) (PurgeResult, error) {
+	unlock, skipped, err := s.begin(ctx)
+	if err != nil {
+		return PurgeResult{}, err
+	}
+	if skipped {
+		return PurgeResult{Skipped: true}, nil
+	}
+	defer unlock()
+	if err := s.applyPurges(ctx); err != nil {
+		return PurgeResult{}, err
+	}
+	data, err := encodeMarker(ids, s.Identity.Recipient())
+	if err != nil {
+		return PurgeResult{}, err
+	}
+	mid, err := uuid.NewV7()
+	if err != nil {
+		return PurgeResult{}, err
+	}
+	key := PurgeKey(mid.String())
+	if err := s.Remote.Put(ctx, key, data); err != nil {
+		return PurgeResult{}, fmt.Errorf("put purge marker: %w", err)
+	}
+	local, err := s.Store.Purge(ctx, ids)
+	if err != nil {
+		return PurgeResult{}, err
+	}
+	res := PurgeResult{Rows: local.Rows}
+	keys, err := s.Remote.List(ctx, "ops/")
+	if err != nil {
+		return res, fmt.Errorf("list segments: %w", err)
+	}
+	// shortcut: downloads every segment once per purge; upgrade with compaction (roadmap) when histories grow large.
+	for _, k := range keys {
+		if _, _, _, ok := ParseSegmentKey(k); ok {
+			res.Scanned++
+		}
+	}
+	idSet := map[string]bool{}
+	for _, id := range ids {
+		idSet[id] = true
+	}
+	res.Rewritten, err = s.rewrite(ctx, keys, idSet)
+	if err != nil {
+		return res, err
+	}
+	return res, s.Store.MarkPurgeDone(ctx, key)
+}
