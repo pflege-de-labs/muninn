@@ -291,3 +291,15 @@ func TestReidentify(t *testing.T) {
 		t.Fatalf("peer changed by snapshot ops: %+v", r)
 	}
 }
+
+func TestUseRemoteRepushesStats(t *testing.T) {
+	s := open(t)
+	s.UseRemote(ctx, "file:///a")
+	if err := s.MarkStatsPushed(ctx, "1:2"); err != nil {
+		t.Fatal(err)
+	}
+	s.UseRemote(ctx, "file:///b")
+	if sig, err := s.StatsPushed(ctx); sig != "" || err != nil {
+		t.Fatalf("stats_pushed = %q %v", sig, err)
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/pflege-de-labs/muninn/internal/memory"
 )
@@ -192,5 +193,97 @@ func TestArchiveBeatsEditMakesCopy(t *testing.T) {
 		if g, _ := s.Get(ctx, m.ID); g.Status != memory.StatusArchived {
 			t.Fatalf("status %s", g.Status)
 		}
+	}
+}
+
+func TestUpdateArchivedRefused(t *testing.T) {
+	s := open(t)
+	m, _ := s.Create(ctx, nm("p", "t"))
+	if _, err := s.Archive(ctx, m.ID, "r"); err != nil {
+		t.Fatal(err)
+	}
+	_, err := s.Update(ctx, m.ID, Patch{Title: str("x")})
+	if err == nil || err.Error() != m.ID+" is archived: run muninn restore "+m.ID+" first" {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+// restoredVsLaterEdit: a archives and restores, b edits later to title without seeing that.
+func restoredVsLaterEdit(t *testing.T, title string) (a, b *Store, id string) {
+	a, b = pair(t)
+	m, _ := a.Create(ctx, nm("p", "t"))
+	exchange(t, a, b)
+	if _, err := a.Archive(ctx, m.ID, "r"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Restore(ctx, m.ID); err != nil {
+		t.Fatal(err)
+	}
+	clockAt(b, time.Now().Add(time.Hour))
+	if _, err := b.Update(ctx, m.ID, Patch{Title: &title}); err != nil {
+		t.Fatal(err)
+	}
+	exchange(t, a, b)
+	for _, s := range []*Store{a, b} {
+		if g, _ := s.Get(ctx, m.ID); !g.Keep || g.Title != title {
+			t.Fatalf("keep lost: %+v", g)
+		}
+	}
+	return a, b, m.ID
+}
+
+func TestKeepSurvivesLaterEdit(t *testing.T) { restoredVsLaterEdit(t, "b-edit") }
+
+func TestKeepSurvivesLaterNoopEdit(t *testing.T) {
+	a, b, _ := restoredVsLaterEdit(t, "t")
+	if len(conflicts(t, a)) != 0 || len(conflicts(t, b)) != 0 {
+		t.Fatal("conflict copy made for a no-op edit")
+	}
+}
+
+func TestResolveKeepsKeep(t *testing.T) {
+	a, b, id := concurrentEdit(t)
+	exchange(t, a, b)
+	c := oneCopy(t, a, b)
+	sqlx(t, a, `UPDATE memories SET keep=1 WHERE id=?`, id)
+	m, err := a.Resolve(ctx, c.ID)
+	if err != nil || !m.Keep {
+		t.Fatalf("resolved %+v %v", m, err)
+	}
+}
+
+func TestArchiveStaleRechecks(t *testing.T) {
+	old := time.Now().Add(-400 * 24 * time.Hour)
+	cutoff := time.Now().Add(-180 * 24 * time.Hour)
+	for name, change := range map[string]func(s *Store, id string){
+		"restore": func(s *Store, id string) {
+			s.Archive(ctx, id, "r")
+			s.Restore(ctx, id)
+		},
+		"recall": func(s *Store, id string) { s.Recall(ctx, id) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := open(t)
+			id := mkID(t, s, "m")
+			sqlx(t, s, `UPDATE memories SET updated_at=?`, old.UnixNano())
+			sqlx(t, s, `UPDATE meta SET value=? WHERE key='recall_since'`, old.UnixNano())
+			if got, _ := s.Stale(ctx, cutoff); len(got) != 1 {
+				t.Fatalf("stale %v", got)
+			}
+			change(s, id)
+			if _, ok, err := s.ArchiveStale(ctx, id, "r", cutoff); ok || err != nil {
+				t.Fatalf("archived=%v err=%v", ok, err)
+			}
+			if g, _ := s.Get(ctx, id); g.Status != memory.StatusApproved {
+				t.Fatalf("status %s", g.Status)
+			}
+		})
+	}
+	s := open(t)
+	id := mkID(t, s, "m")
+	sqlx(t, s, `UPDATE memories SET updated_at=?`, old.UnixNano())
+	sqlx(t, s, `UPDATE meta SET value=? WHERE key='recall_since'`, old.UnixNano())
+	if m, ok, err := s.ArchiveStale(ctx, id, "r", cutoff); !ok || err != nil || m.Status != memory.StatusArchived {
+		t.Fatalf("stale row: %+v %v %v", m, ok, err)
 	}
 }

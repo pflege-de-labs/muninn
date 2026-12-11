@@ -7,10 +7,13 @@ import (
 )
 
 type CondenseCmd struct {
-	DryRun bool `help:"Show what would be archived; change nothing."`
+	DryRun bool `help:"Show what would be archived. Syncs, but archives nothing."`
 }
 
 func (c *CondenseCmd) Run(g *Globals, r *rt) error {
+	if g.ArchiveAfter <= 0 {
+		return errors.New("archive-after must be greater than 0")
+	}
 	st, err := g.openStore()
 	if err != nil {
 		return err
@@ -33,7 +36,8 @@ func (c *CondenseCmd) Run(g *Globals, r *rt) error {
 	if err := sync(); err != nil {
 		return err
 	}
-	stale, err := st.Stale(r.ctx, time.Now().Add(-g.ArchiveAfter))
+	before := time.Now().Add(-g.ArchiveAfter)
+	stale, err := st.Stale(r.ctx, before)
 	if err != nil {
 		return err
 	}
@@ -46,8 +50,12 @@ func (c *CondenseCmd) Run(g *Globals, r *rt) error {
 		reason := "not recalled since " + seen.UTC().Format("2006-01-02")
 		prefix := "would archive "
 		if !c.DryRun {
-			if _, err := st.Archive(r.ctx, m.ID, reason); err != nil {
+			_, archived, err := st.ArchiveStale(r.ctx, m.ID, reason, before)
+			if err != nil {
 				return err
+			}
+			if !archived {
+				continue
 			}
 			prefix = ""
 		}

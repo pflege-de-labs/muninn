@@ -113,3 +113,15 @@ func TestTwoHomesCondense(t *testing.T) {
 		t.Fatal("archive did not sync")
 	}
 }
+
+func TestCondenseRejectsZeroArchiveAfter(t *testing.T) {
+	h := newHome(t)
+	id := addZebra(h)
+	_, errOut, err := run([]string{"condense", "--archive-after", "0"}, h.env)
+	if err == nil || !strings.Contains(err.Error()+errOut, "archive-after must be greater than 0") {
+		t.Fatalf("err = %v %s", err, errOut)
+	}
+	if !strings.Contains(h.run("search", "zebra"), id) {
+		t.Fatal("archived with archive-after 0")
+	}
+}

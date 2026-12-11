@@ -61,10 +61,12 @@ func (s *Store) MergeRecalls(ctx context.Context, machine string, at map[string]
 const lastSeenExpr = `max(updated_at, CAST((SELECT value FROM meta WHERE key='recall_since') AS INTEGER),
 	COALESCE((SELECT max(at) FROM recalls r WHERE r.memory_id=memories.id), 0))`
 
+// staleWhere takes the status and the cutoff in unix nanos.
+const staleWhere = `deleted=0 AND status=? AND keep=0 AND conflict_of='' AND ` + lastSeenExpr + ` < ?`
+
 // Stale lists live approved, unpinned memories not seen (recalled, updated or since tracking began) before the cutoff.
 func (s *Store) Stale(ctx context.Context, before time.Time) ([]memory.Memory, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+cols+` FROM memories
-		WHERE deleted=0 AND status=? AND keep=0 AND conflict_of='' AND `+lastSeenExpr+` < ? ORDER BY id`,
+	rows, err := s.db.QueryContext(ctx, `SELECT `+cols+` FROM memories WHERE `+staleWhere+` ORDER BY id`,
 		memory.StatusApproved, before.UnixNano())
 	if err != nil {
 		return nil, err

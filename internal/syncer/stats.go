@@ -74,6 +74,7 @@ func (s *Syncer) pushStats(ctx context.Context) error {
 	for _, at := range own {
 		maxAt = max(maxAt, at)
 	}
+	// shortcut: count and newest recall miss a change that keeps both, replace with a hash if pushes go missing
 	sig := strconv.Itoa(len(own)) + ":" + strconv.FormatInt(maxAt, 10)
 	last, err := s.Store.StatsPushed(ctx)
 	if err != nil {

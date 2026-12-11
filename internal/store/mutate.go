@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -146,6 +147,10 @@ func (s *Store) updateTx(ctx context.Context, tx *sql.Tx, id string, p Patch) (m
 	}
 	if m.Deleted {
 		return m, ErrNotFound
+	}
+	// An archived loser makes no conflict copy, so an edit to an archived row could vanish in a merge.
+	if m.Status == memory.StatusArchived {
+		return m, fmt.Errorf("%s is archived: run muninn restore %s first", id, id)
 	}
 	if p.IfVersion != 0 && p.IfVersion != m.Version {
 		return m, ErrStale

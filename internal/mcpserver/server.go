@@ -103,6 +103,7 @@ func New(st *store.Store, project, version string) *mcp.Server {
 				ids = append(ids, h.ID)
 				out.Results = append(out.Results, hit{h.ID, h.Title, string(h.Kind), h.Project, h.Applicability, h.Snippet})
 			}
+			// Recall is a write tx: it can wait up to busy_timeout while another process holds the write lock.
 			_ = st.Recall(ctx, ids...) // best effort: a failed recall must not fail the search
 			return nil, out, err
 		})
@@ -113,6 +114,7 @@ func New(st *store.Store, project, version string) *mcp.Server {
 			if err != nil {
 				return nil, fullMemory{}, err
 			}
+			// Recall is a write tx: it can wait up to busy_timeout while another process holds the write lock.
 			_ = st.Recall(ctx, m.ID) // best effort: a failed recall must not fail the get
 			cs, err := st.List(ctx, store.ListFilter{Conflicts: true, ConflictOf: in.ID})
 			if err != nil {

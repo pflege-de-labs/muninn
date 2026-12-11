@@ -80,11 +80,20 @@ func (s *Store) applyTx(ctx context.Context, tx *sql.Tx, in memory.Memory, res *
 	if err != nil {
 		return err
 	}
+	// Keep is grow-only so a restore pins the memory whichever snapshot wins.
+	keep := cur.Keep || in.Keep
+	if keep && !cur.Keep && !newer(in, cur) {
+		cur.Keep = true
+		if err := writeTx(ctx, tx, cur); err != nil {
+			return err
+		}
+	}
 	if in.Version == cur.Version && in.UpdatedBy == cur.UpdatedBy {
 		return nil
 	}
 	win, lose := cur, in
 	if newer(in, cur) {
+		in.Keep = keep
 		win, lose = in, cur
 		res.Applied++
 		if err := writeTx(ctx, tx, in); err != nil {
@@ -127,7 +136,7 @@ func (s *Store) Resolve(ctx context.Context, copyID string) (m memory.Memory, er
 		}
 		m = c
 		m.ID, m.ConflictOf, m.Status = orig.ID, "", memory.StatusApproved
-		m.CreatedAt, m.BaseVersion = orig.CreatedAt, orig.Version
+		m.CreatedAt, m.BaseVersion, m.Keep = orig.CreatedAt, orig.Version, c.Keep || orig.Keep
 		if err := m.Validate(); err != nil {
 			return err
 		}

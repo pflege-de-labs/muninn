@@ -66,6 +66,9 @@ func (s *Store) UseRemote(ctx context.Context, url string) (reset bool, err erro
 			return nil
 		}
 		reset = true
+		if _, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key='stats_pushed'`); err != nil {
+			return err
+		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES ('pushed_seq', 0) ON CONFLICT(key) DO UPDATE SET value=excluded.value`)
 		return err
 	})

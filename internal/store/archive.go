@@ -54,19 +54,37 @@ func migrate(ctx context.Context, tx *sql.Tx, now time.Time) error {
 
 // Archive hides a live approved memory from default listing and search.
 func (s *Store) Archive(ctx context.Context, id, reason string) (m memory.Memory, err error) {
-	err = s.withTx(ctx, func(tx *sql.Tx) error {
-		if m, err = getTx(ctx, tx, id); err != nil {
-			return err
-		}
-		if m.Deleted || m.Status != memory.StatusApproved || m.ConflictOf != "" {
-			return fmt.Errorf("%s is not a live approved memory", id)
-		}
-		m.BaseVersion = m.Version
-		m.Status, m.ArchiveReason = memory.StatusArchived, reason
-		m, err = s.putTx(ctx, tx, m, "archive")
+	err = s.withTx(ctx, func(tx *sql.Tx) (err error) {
+		m, err = s.archiveTx(ctx, tx, id, reason)
 		return err
 	})
 	return m, err
+}
+
+// ArchiveStale archives id only if it is still stale, since a sync may have restored or recalled it after Stale.
+func (s *Store) ArchiveStale(ctx context.Context, id, reason string, before time.Time) (m memory.Memory, archived bool, err error) {
+	err = s.withTx(ctx, func(tx *sql.Tx) error {
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM memories WHERE id=? AND `+staleWhere+`)`,
+			id, memory.StatusApproved, before.UnixNano()).Scan(&archived); err != nil || !archived {
+			return err
+		}
+		m, err = s.archiveTx(ctx, tx, id, reason)
+		return err
+	})
+	return m, archived && err == nil, err
+}
+
+func (s *Store) archiveTx(ctx context.Context, tx *sql.Tx, id, reason string) (memory.Memory, error) {
+	m, err := getTx(ctx, tx, id)
+	if err != nil {
+		return m, err
+	}
+	if m.Deleted || m.Status != memory.StatusApproved || m.ConflictOf != "" {
+		return m, fmt.Errorf("%s is not a live approved memory", id)
+	}
+	m.BaseVersion = m.Version
+	m.Status, m.ArchiveReason = memory.StatusArchived, reason
+	return s.putTx(ctx, tx, m, "archive")
 }
 
 // Restore returns an archived memory to approved and pins it against auto-archiving.

@@ -97,11 +97,11 @@ extra agent turn; drop the Stop hook if that is too much.
 |---|---|
 | `muninn add --title --kind --applicability [--tag] [--global] [--body]` | Add a memory (body from stdin if omitted) |
 | `muninn search <terms...> [--limit]` | Full-text search |
-| `muninn list [--scope project\|global\|all] [--conflicts] [--archived]` | List memories (`--conflicts`: all scopes unless `--scope` given, `--archived`: archived ones with their reason) |
+| `muninn list [--scope project\|global\|all] [--conflicts] [--archived]` | List memories (`--conflicts`: all scopes unless `--scope` given, `--archived`: archived ones in the scope, with their reason) |
 | `muninn show <id>` / `edit <id>` / `rm <id>` | Inspect, edit in `$EDITOR`, delete |
 | `muninn purge <id>... [--yes]` | Remove a memory's content here and on the remote (irreversible) |
 | `muninn sync` | Pull then push |
-| `muninn condense [--dry-run]` | Archive memories nobody recalled for `archive-after` |
+| `muninn condense [--dry-run]` | Sync, archive memories nobody recalled for `archive-after`, then sync again |
 | `muninn restore <id>` | Bring an archived memory back and keep it |
 | `muninn resolve <copy-id>` | Accept a conflict copy |
 | `muninn reidentify` | New machine id after copying or restoring the database |
@@ -177,7 +177,11 @@ Run `muninn condense` to archive memories that nobody has recalled for `archive-
 - A memory counts as last seen at its latest recall on any machine, its last edit, or the upgrade time. So the first `muninn condense` after an upgrade archives nothing.
 - An archive is reversible. `muninn restore <id>` brings the memory back and sets keep, so it never archives automatically again.
 - Archived memories still sync and still hold their content. `muninn purge` deletes content.
-- Use `muninn condense --dry-run` to see what would be archived.
+- `muninn condense` syncs before and after it archives. If another sync runs at the same time, it fails.
+- `muninn condense --dry-run` syncs and lists what a real run archives. It archives nothing.
+- `muninn condense` archives in all projects. `muninn list --archived` shows only the current scope. Add `--scope all` to see every archived memory.
+- You cannot edit an archived memory. Run `muninn restore <id>` first.
+- Upgrade every machine and restart its running `muninn mcp` processes before you run `muninn condense` or `muninn restore`. Older binaries record no recalls and drop keep.
 
 ## Security and known limits
 
