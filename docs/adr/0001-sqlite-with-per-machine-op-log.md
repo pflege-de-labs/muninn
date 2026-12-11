@@ -27,6 +27,7 @@ only read each other's folders, so there are no cross-machine write conflicts. P
 * Good: ops are logged even without a remote, so enabling sync later pushes full history.
 * Bad: more code than option 1 (log replay, merge).
 * Bad: a new machine replays all history; compaction is deferred (see roadmap).
+* Bad: old op content stays in remote segments until a purge rewrites them (see ADR 0005).
 
 ## Pros and Cons of the Options
 

@@ -99,6 +99,7 @@ extra agent turn; drop the Stop hook if that is too much.
 | `muninn search <terms...> [--limit]` | Full-text search |
 | `muninn list [--scope project\|global\|all] [--conflicts]` | List memories (`--conflicts`: all scopes unless `--scope` given) |
 | `muninn show <id>` / `edit <id>` / `rm <id>` | Inspect, edit in `$EDITOR`, delete |
+| `muninn purge <id>... [--yes]` | Remove a memory's content here and on the remote (irreversible) |
 | `muninn sync` | Pull then push |
 | `muninn resolve <copy-id>` | Accept a conflict copy |
 | `muninn reidentify` | New machine id after copying or restoring the database |
@@ -170,9 +171,12 @@ conflict copy and excluded from search.
 - Keep `age.key` secret (mode 0600). Losing it makes the remote unreadable.
 - The local database is plaintext SQLite under the XDG data dir.
 - Do not let agents store secrets; the server instructions tell them not to.
-- `muninn rm` only tombstones. Old content stays in encrypted remote segments and in
-  old S3 object versions if versioning is on, readable only with the age key.
-  `muninn purge` is on the [roadmap](docs/roadmap.md).
+- `muninn rm` only tombstones. Old content stays in encrypted remote segments.
+- `muninn purge` removes the content from the local database and from every remote
+  segment. Without `--yes`, it only lists what goes. Other machines scrub at their next
+  sync. Upgrade every machine before a purge. If a segment rewrite fails, rerun
+  `muninn purge --yes`. S3 object versions, folder-sync history and backups keep old
+  copies. See [ADR 0005](docs/adr/0005-purge-rewrites-every-machines-segments.md).
 - Copying or restoring `muninn.db` onto another machine copies its machine id. Sync then
   refuses to push ("machine id ... already used by other history"); run
   `muninn reidentify` on the copy, then restart its `muninn mcp` processes.

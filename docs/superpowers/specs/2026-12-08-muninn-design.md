@@ -141,9 +141,11 @@ object-store interface (put, get, list by prefix).
 ```
 <prefix>/recipient
 <prefix>/ops/<machine_id>/<first_seq:020d>-<last_seq:020d>.jsonl.gz.age
+<prefix>/purges/<uuid>.json.age
 ```
 
 Each machine writes only its own folder → no cross-machine write conflicts.
+Purge markers list memory ids to scrub. Each machine applies them at its next sync.
 
 **Recipient:** `<prefix>/recipient` holds the age public key in plaintext. At the start
 of every sync (after the lock) a machine writes it if missing (the first machine claims
@@ -246,6 +248,7 @@ Official Go SDK `github.com/modelcontextprotocol/go-sdk`.
   back on save; unchanged file → no op; if the memory changed meanwhile (e.g. synced in)
   the save is refused and the draft kept.
 - `muninn rm <id>`.
+- `muninn purge <id>... [--yes]` — remove content locally and from remote segments (CLI only).
 - `muninn reidentify` — new machine id after copying or restoring the DB (see Sync).
 - `muninn resolve <conflict-copy-id>` — take the copy's content as the new version of
   the original and delete the copy.
@@ -278,10 +281,8 @@ the feature exists.
 
 ## Known limits (documented in README)
 
-- `muninn rm` only tombstones; earlier content stays in encrypted remote segments (and
-  in old S3 object versions if bucket versioning is on). Readable only with the age key.
-  `muninn purge` is on the roadmap; the remote layout already allows it (purge marker,
-  each machine rewrites its own segments under the same names).
+- `muninn rm` only tombstones; earlier content stays in encrypted remote segments.
+  `muninn purge` removes it. See `2026-12-11-purge-design.md` for the design and limits.
 - A copied or restored DB shares the original's machine id; sync refuses to push until
   `muninn reidentify` is run on one of them.
 
