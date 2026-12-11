@@ -42,28 +42,48 @@ type segment struct {
 	first, last int64
 }
 
-// Sync checks the remote's key, then pulls, then pushes even if pulling failed, so local ops (and conflict copies just made) still go out.
-func (s *Syncer) Sync(ctx context.Context) (Result, error) {
+// begin runs the checks every sync starts with; skipped means another process holds the lock.
+func (s *Syncer) begin(ctx context.Context) (unlock func(), skipped bool, err error) {
 	if s.Identity == nil {
-		return Result{}, ErrNoKey
+		return nil, false, ErrNoKey
 	}
 	f, err := TryLock(s.LockPath)
 	if err != nil {
-		return Result{}, fmt.Errorf("sync lock: %w", err)
+		return nil, false, fmt.Errorf("sync lock: %w", err)
 	}
 	if f == nil {
-		return Result{Skipped: true}, nil
+		return nil, true, nil
 	}
-	defer f.Close()
+	unlock = func() { _ = f.Close() }
 	// Pushing under a stale id would mark the reidentified log as pushed and strand it on peers.
 	if id, err := s.Store.StoredMachineID(ctx); err != nil || id != s.Store.MachineID() {
-		return Result{}, errors.Join(err, errors.New("machine id changed (muninn reidentify); restart this process"))
+		unlock()
+		return nil, false, errors.Join(err, errors.New("machine id changed (muninn reidentify); restart this process"))
 	}
 	if err := s.checkRecipient(ctx); err != nil {
-		return Result{}, err
+		unlock()
+		return nil, false, err
 	}
 	if _, err := s.Store.UseRemote(ctx, s.URL); err != nil {
-		return Result{}, fmt.Errorf("record remote: %w", err)
+		unlock()
+		return nil, false, fmt.Errorf("record remote: %w", err)
+	}
+	return unlock, false, nil
+}
+
+// Sync applies purge markers, then pulls, then pushes even if pulling failed, so local ops (and conflict copies just made) still go out.
+func (s *Syncer) Sync(ctx context.Context) (Result, error) {
+	unlock, skipped, err := s.begin(ctx)
+	if err != nil {
+		return Result{}, err
+	}
+	if skipped {
+		return Result{Skipped: true}, nil
+	}
+	defer unlock()
+	// Before the pull: a failed purge must not let purged content spread or new ops go out.
+	if err := s.applyPurges(ctx); err != nil {
+		return Result{}, err
 	}
 	var res Result
 	pullErr := s.pull(ctx, &res)

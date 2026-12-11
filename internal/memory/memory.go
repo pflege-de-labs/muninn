@@ -73,6 +73,12 @@ func ParseKind(s string) (Kind, error) {
 	return "", fmt.Errorf("invalid kind %q: want one of %v", s, kinds)
 }
 
+// Purged returns the content-free tombstone that replaces a purged memory in the op log.
+func (m Memory) Purged() Memory {
+	return Memory{ID: m.ID, ConflictOf: m.ConflictOf, Status: m.Status, CreatedAt: m.CreatedAt,
+		UpdatedAt: m.UpdatedAt, Version: m.Version, BaseVersion: m.BaseVersion, UpdatedBy: m.UpdatedBy, Deleted: true}
+}
+
 // Validate checks content fields only; tombstones carry no content and always pass.
 func (m Memory) Validate() error {
 	if m.Deleted {

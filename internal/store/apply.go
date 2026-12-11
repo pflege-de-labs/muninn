@@ -55,6 +55,13 @@ func (s *Store) applyTx(ctx context.Context, tx *sql.Tx, in memory.Memory, res *
 	if in.ID == "" || in.UpdatedBy == "" {
 		return errors.New("snapshot without id or updated_by")
 	}
+	var gone bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM purged WHERE id IN (?, NULLIF(?, '')))`, in.ID, in.ConflictOf).Scan(&gone); err != nil {
+		return err
+	}
+	if gone {
+		return nil
+	}
 	if err := in.Validate(); err != nil {
 		return err
 	}
