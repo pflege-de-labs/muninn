@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"context"
+	"database/sql"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -190,5 +191,55 @@ func TestConflictCopyReadOnly(t *testing.T) {
 	}
 	if !strings.Contains(Instructions, "open_conflicts") {
 		t.Fatal("instructions miss conflict guidance")
+	}
+}
+
+func TestSearchAndGetRecord(t *testing.T) {
+	cs, st := setup(t, "p")
+	id := save(t, cs, nil)
+	if count(t, cs) != 1 {
+		t.Fatal("no hit")
+	}
+	if r, _ := st.OwnRecalls(ctx); r[id] == 0 {
+		t.Fatal("search not recorded")
+	}
+	other := save(t, cs, map[string]any{"title": "other", "body": "unrelated"})
+	if r, _ := st.OwnRecalls(ctx); r[other] != 0 {
+		t.Fatal("non-hit recorded")
+	}
+	call(t, cs, "memory_get", map[string]any{"id": other})
+	if r, _ := st.OwnRecalls(ctx); r[other] == 0 {
+		t.Fatal("get not recorded")
+	}
+}
+
+func TestSearchSurvivesRecallFailure(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "m.db")
+	st, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	raw, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	ct, stp := mcp.NewInMemoryTransports()
+	if _, err := New(st, "p", "test").Connect(ctx, stp, nil); err != nil {
+		t.Fatal(err)
+	}
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "c", Version: "1"}, nil).Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cs.Close() })
+	save(t, cs, nil)
+	if _, err := raw.Exec(`DROP TABLE recalls`); err != nil {
+		t.Fatal(err)
+	}
+	res, out := call(t, cs, "memory_search", map[string]any{"query": "podman"})
+	if res.IsError || len(out["results"].([]any)) != 1 {
+		t.Fatalf("%+v %v", res, out)
 	}
 }

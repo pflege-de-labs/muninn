@@ -1,6 +1,7 @@
 package memory
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -91,5 +92,15 @@ func TestPurgedPlaceholder(t *testing.T) {
 	}
 	if err := p.Validate(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestArchivedJSONOmitsEmpty(t *testing.T) {
+	b, err := json.Marshal(Memory{ID: "x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "ArchiveReason") || strings.Contains(string(b), "Keep") {
+		t.Fatalf("empty fields leaked: %s", b)
 	}
 }

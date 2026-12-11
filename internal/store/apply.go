@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strconv"
 
 	"github.com/google/uuid"
@@ -79,11 +81,20 @@ func (s *Store) applyTx(ctx context.Context, tx *sql.Tx, in memory.Memory, res *
 	if err != nil {
 		return err
 	}
+	// Keep is grow-only so a restore pins the memory whichever snapshot wins.
+	keep := cur.Keep || in.Keep
+	if keep && !cur.Keep && !newer(in, cur) {
+		cur.Keep = true
+		if err := writeTx(ctx, tx, cur); err != nil {
+			return err
+		}
+	}
 	if in.Version == cur.Version && in.UpdatedBy == cur.UpdatedBy {
 		return nil
 	}
 	win, lose := cur, in
 	if newer(in, cur) {
+		in.Keep = keep
 		win, lose = in, cur
 		res.Applied++
 		if err := writeTx(ctx, tx, in); err != nil {
@@ -91,7 +102,8 @@ func (s *Store) applyTx(ctx context.Context, tx *sql.Tx, in memory.Memory, res *
 		}
 	}
 	// Stale losers (the winner was built on them), tombstones and copies are dropped.
-	if win.BaseVersion >= lose.Version || lose.Deleted || lose.Status == memory.StatusConflict {
+	if win.BaseVersion >= lose.Version || lose.Deleted || lose.Status == memory.StatusConflict ||
+		lose.Status == memory.StatusArchived || sameContent(win, lose) {
 		return nil
 	}
 	cp := lose
@@ -125,7 +137,11 @@ func (s *Store) Resolve(ctx context.Context, copyID string) (m memory.Memory, er
 		}
 		m = c
 		m.ID, m.ConflictOf, m.Status = orig.ID, "", memory.StatusApproved
-		m.CreatedAt, m.BaseVersion = orig.CreatedAt, orig.Version
+		// Resolving must not approve a proposal that nobody reviewed.
+		if orig.Status == memory.StatusCandidate || orig.Status == memory.StatusRejected {
+			m.Status = orig.Status
+		}
+		m.CreatedAt, m.BaseVersion, m.Keep = orig.CreatedAt, orig.Version, c.Keep || orig.Keep
 		if err := m.Validate(); err != nil {
 			return err
 		}
@@ -135,4 +151,11 @@ func (s *Store) Resolve(ctx context.Context, copyID string) (m memory.Memory, er
 		return s.deleteTx(ctx, tx, copyID)
 	})
 	return m, err
+}
+
+// sameContent is true when nothing a human would want to review differs between the snapshots.
+func sameContent(a, b memory.Memory) bool {
+	return a.Title == b.Title && a.Body == b.Body && a.Applicability == b.Applicability &&
+		a.Kind == b.Kind && slices.Equal(a.Tags, b.Tags) && slices.Equal(a.Replaces, b.Replaces) &&
+		maps.Equal(a.ReplacedVersions, b.ReplacedVersions) && a.Status == b.Status
 }

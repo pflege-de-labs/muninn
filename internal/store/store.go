@@ -100,6 +100,9 @@ func (s *Store) init() error {
 		if _, err := tx.ExecContext(ctx, schema); err != nil {
 			return err
 		}
+		if err := migrate(ctx, tx, s.now()); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO meta(key, value) VALUES ('machine_id', ?)`, uuid.NewString()); err != nil {
 			return err
 		}

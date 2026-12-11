@@ -56,7 +56,13 @@ func oneLine(s string) string {
 	return strings.NewReplacer("<", "‹", ">", "›").Replace(s)
 }
 
+// inCondenseAgent is true in the agent muninn condense runs, which must not see memories through hooks or MCP.
+func inCondenseAgent(r *rt) bool { return r.env("MUNINN_CONDENSE_AGENT") == "1" }
+
 func (c *HookSessionStartCmd) Run(g *Globals, r *rt) error {
+	if inCondenseAgent(r) {
+		return nil
+	}
 	return failOpen(r, c.run(g, r))
 }
 
@@ -94,7 +100,11 @@ func (c *HookSessionStartCmd) run(g *Globals, r *rt) error {
 	if err != nil {
 		return err
 	}
-	if len(ms) == 0 && len(conflicts) == 0 {
+	cands, err := st.List(r.ctx, store.ListFilter{Projects: scopes, Status: memory.StatusCandidate})
+	if err != nil {
+		return err
+	}
+	if len(ms) == 0 && len(conflicts) == 0 && len(cands) == 0 {
 		return nil
 	}
 	more := len(ms) > hookMaxMemList
@@ -126,6 +136,9 @@ func (c *HookSessionStartCmd) run(g *Globals, r *rt) error {
 	if len(conflicts) > 0 {
 		fmt.Fprintf(&b, "%d open conflict copies need the user's review: tell the user to run \"muninn list --conflicts\".\n", len(conflicts))
 	}
+	if len(cands) > 0 {
+		fmt.Fprintf(&b, "%d merge proposals wait for the user's review: tell the user to run \"muninn review\".\n", len(cands))
+	}
 	b.WriteString("</muninn-memories>\n")
 	_, err = io.WriteString(r.out, b.String())
 	return err
@@ -134,6 +147,9 @@ func (c *HookSessionStartCmd) run(g *Globals, r *rt) error {
 const stopReason = "muninn: before you stop, check whether this turn taught something worth keeping for future sessions: a non-obvious fix, a user correction, or a project convention. If so, search with memory_search, then save it with memory_save or update the existing memory with memory_update. Never store secrets, credentials or personal data. If nothing is worth keeping, stop without mentioning this."
 
 func (c *HookStopCmd) Run(g *Globals, r *rt) error {
+	if inCondenseAgent(r) {
+		return nil
+	}
 	return failOpen(r, c.run(r))
 }
 

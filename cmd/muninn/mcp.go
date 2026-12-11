@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"time"
 
@@ -14,6 +15,9 @@ import (
 type MCPCmd struct{}
 
 func (MCPCmd) Run(g *Globals, r *rt) error {
+	if inCondenseAgent(r) {
+		return errors.New("muninn mcp is disabled inside the condense agent")
+	}
 	log := slog.New(slog.NewTextHandler(r.err, nil)) // stdout is the MCP channel
 	st, err := g.openStore()
 	if err != nil {

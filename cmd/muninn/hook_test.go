@@ -234,3 +234,29 @@ func TestHookSessionStartIDSanitizedAndLimit(t *testing.T) {
 		t.Fatalf("limit hint:\n%s", out)
 	}
 }
+
+func TestHookMentionsProposals(t *testing.T) {
+	h := newHome(t)
+	addPodman(h)
+	h.run("condense", agentFlag(t))
+	out, _, err := runIO([]string{"hook", "session-start", "--project", "p"}, h.env, strings.NewReader("{}"))
+	if err != nil || !strings.Contains(out, `"muninn review"`) || !strings.Contains(out, "1 merge proposals") {
+		t.Fatalf("%q %v", out, err)
+	}
+}
+
+func TestHooksSilentInsideCondenseAgent(t *testing.T) {
+	h := newHome(t)
+	mk(t, openDB(t, h), "", "global lesson", "always")
+	h.env["MUNINN_CONDENSE_AGENT"] = "1"
+	for sub, payload := range map[string]any{
+		"session-start": map[string]string{"cwd": t.TempDir()},
+		"stop":          map[string]string{"transcript_path": transcript(t, prompt, edit, okRes)},
+	} {
+		b, _ := json.Marshal(payload)
+		out, errOut, err := runIO([]string{"hook", sub}, h.env, strings.NewReader(string(b)))
+		if err != nil || out != "" || errOut != "" {
+			t.Fatalf("%s: out=%q stderr=%q err=%v", sub, out, errOut, err)
+		}
+	}
+}

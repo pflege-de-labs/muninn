@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -22,7 +24,22 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(0)
 	}
+	if os.Getenv("MUNINN_TEST_AGENT") != "" {
+		os.Exit(testAgent())
+	}
 	os.Exit(m.Run())
+}
+
+// testAgent answers a merge of the first two ids of the cluster on stdin.
+func testAgent() int {
+	in, _ := io.ReadAll(os.Stdin)
+	_, js, _ := strings.Cut(string(in), "CLUSTER (JSON):\n")
+	var cl []struct{ ID string }
+	if json.Unmarshal([]byte(js), &cl) != nil || len(cl) < 2 {
+		return 1
+	}
+	fmt.Printf(`{"merge":[{"replaces":[%q,%q],"title":"merged synopsis","body":"b","applicability":"a","kind":"gotcha","tags":[]}],"archive":[]}`, cl[0].ID, cl[1].ID)
+	return 0
 }
 
 func racingEditor(db, id, draft string) error {
@@ -333,5 +350,28 @@ func TestVersionFlag(t *testing.T) {
 	out, _, err := run([]string{"--version"}, map[string]string{"HOME": t.TempDir()})
 	if err != nil || strings.TrimSpace(out) != version {
 		t.Fatalf("out=%q err=%v", out, err)
+	}
+}
+
+func TestShowRecords(t *testing.T) {
+	h := newHome(t)
+	h.run("init")
+	id := strings.TrimSpace(h.run("add", "--global", "--title", "T", "--kind", "convention", "--applicability", "a", "--body", "b"))
+	h.run("show", id)
+	st, err := store.Open(h.dbPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if r, _ := st.OwnRecalls(context.Background()); r[id] == 0 {
+		t.Fatalf("show not recorded: %v", r)
+	}
+}
+
+func TestMCPDisabledInsideCondenseAgent(t *testing.T) {
+	h := newHome(t)
+	h.env["MUNINN_CONDENSE_AGENT"] = "1"
+	if _, _, err := run([]string{"mcp"}, h.env); err == nil || err.Error() != "muninn mcp is disabled inside the condense agent" {
+		t.Fatalf("err = %v", err)
 	}
 }

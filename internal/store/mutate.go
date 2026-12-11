@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -30,26 +31,38 @@ type ListFilter struct {
 	Projects   []string // nil = all
 	Conflicts  bool
 	ConflictOf string
-	Status     memory.Status // empty = any (except conflict copies, see Conflicts)
+	Status     memory.Status // empty = approved only; conflict copies via Conflicts
 	Limit      int
 }
 
 const cols = `id, project, title, body, kind, applicability, tags, source, status, conflict_of,
-	created_at, updated_at, version, base_version, updated_by, deleted`
+	archive_reason, keep, replaces, replaced_versions, created_at, updated_at, version, base_version, updated_by, deleted`
 
 type scanner interface{ Scan(...any) error }
 
 func scan(r scanner) (memory.Memory, error) {
 	var m memory.Memory
-	var tags string
+	var tags, replaces, versions string
 	var created, updated int64
 	err := r.Scan(&m.ID, &m.Project, &m.Title, &m.Body, &m.Kind, &m.Applicability, &tags, &m.Source,
-		&m.Status, &m.ConflictOf, &created, &updated, &m.Version, &m.BaseVersion, &m.UpdatedBy, &m.Deleted)
+		&m.Status, &m.ConflictOf, &m.ArchiveReason, &m.Keep, &replaces, &versions, &created, &updated, &m.Version, &m.BaseVersion, &m.UpdatedBy, &m.Deleted)
 	if err != nil {
 		return m, err
 	}
 	m.CreatedAt = time.Unix(0, created).UTC()
 	m.UpdatedAt = time.Unix(0, updated).UTC()
+	if err := json.Unmarshal([]byte(replaces), &m.Replaces); err != nil {
+		return m, err
+	}
+	if len(m.Replaces) == 0 {
+		m.Replaces = nil
+	}
+	if err := json.Unmarshal([]byte(versions), &m.ReplacedVersions); err != nil {
+		return m, err
+	}
+	if len(m.ReplacedVersions) == 0 {
+		m.ReplacedVersions = nil
+	}
 	return m, json.Unmarshal([]byte(tags), &m.Tags)
 }
 
@@ -97,14 +110,29 @@ func writeTx(ctx context.Context, tx *sql.Tx, m memory.Memory) error {
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO memories(`+cols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+	if m.Replaces == nil {
+		m.Replaces = []string{}
+	}
+	replaces, err := json.Marshal(m.Replaces)
+	if err != nil {
+		return err
+	}
+	if m.ReplacedVersions == nil {
+		m.ReplacedVersions = map[string]int64{}
+	}
+	versions, err := json.Marshal(m.ReplacedVersions)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO memories(`+cols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(id) DO UPDATE SET project=excluded.project, title=excluded.title, body=excluded.body,
 		kind=excluded.kind, applicability=excluded.applicability, tags=excluded.tags, source=excluded.source,
-		status=excluded.status, conflict_of=excluded.conflict_of, updated_at=excluded.updated_at,
+		status=excluded.status, conflict_of=excluded.conflict_of, archive_reason=excluded.archive_reason,
+		keep=excluded.keep, replaces=excluded.replaces, replaced_versions=excluded.replaced_versions, updated_at=excluded.updated_at,
 		version=excluded.version, base_version=excluded.base_version, updated_by=excluded.updated_by,
 		deleted=excluded.deleted`,
 		m.ID, m.Project, m.Title, m.Body, m.Kind, m.Applicability, string(tags), m.Source, m.Status,
-		m.ConflictOf, m.CreatedAt.UnixNano(), m.UpdatedAt.UnixNano(), m.Version, m.BaseVersion, m.UpdatedBy, m.Deleted)
+		m.ConflictOf, m.ArchiveReason, m.Keep, string(replaces), string(versions), m.CreatedAt.UnixNano(), m.UpdatedAt.UnixNano(), m.Version, m.BaseVersion, m.UpdatedBy, m.Deleted)
 	return err
 }
 
@@ -145,6 +173,14 @@ func (s *Store) updateTx(ctx context.Context, tx *sql.Tx, id string, p Patch) (m
 	}
 	if m.Deleted {
 		return m, ErrNotFound
+	}
+	// An archived loser makes no conflict copy, so an edit to an archived row could vanish in a merge.
+	if m.Status == memory.StatusArchived {
+		return m, fmt.Errorf("%s is archived: run muninn restore %s first", id, id)
+	}
+	// An edit would change the merge the reviewer is asked to judge.
+	if m.Status == memory.StatusCandidate || m.Status == memory.StatusRejected {
+		return m, fmt.Errorf("%s is a merge proposal: approve or reject it", id)
 	}
 	if p.IfVersion != 0 && p.IfVersion != m.Version {
 		return m, ErrStale
@@ -205,8 +241,8 @@ func (s *Store) List(ctx context.Context, f ListFilter) ([]memory.Memory, error)
 	var args []any
 	if f.Conflicts || f.ConflictOf != "" {
 		q += ` AND status='conflict'`
-	} else {
-		q += ` AND status!='conflict'`
+	} else if f.Status == "" {
+		q += ` AND status='approved'`
 	}
 	if f.ConflictOf != "" {
 		q += ` AND conflict_of=?`

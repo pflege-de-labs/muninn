@@ -71,7 +71,7 @@ func (s *Syncer) begin(ctx context.Context) (unlock func(), skipped bool, err er
 	return unlock, false, nil
 }
 
-// Sync applies purge markers, then pulls, then pushes even if pulling failed, so local ops (and conflict copies just made) still go out.
+// Sync applies purge markers, then pulls ops and stats, then pushes even if pulling failed, so local ops (and conflict copies just made) still go out.
 func (s *Syncer) Sync(ctx context.Context) (Result, error) {
 	unlock, skipped, err := s.begin(ctx)
 	if err != nil {
@@ -91,7 +91,9 @@ func (s *Syncer) Sync(ctx context.Context) (Result, error) {
 	if _, ok := errors.AsType[*age.NoIdentityMatchError](pullErr); ok {
 		return res, errors.Join(pullErr, errors.New("not pushing: "+foreignKeyHint))
 	}
-	return res, errors.Join(pullErr, s.push(ctx, &res))
+	statsErr := s.pullStats(ctx)
+	pushErr := s.push(ctx, &res)
+	return res, errors.Join(pullErr, statsErr, pushErr, s.pushStats(ctx))
 }
 
 // checkRecipient lets the first machine claim the remote and refuses machines whose key cannot read it.
