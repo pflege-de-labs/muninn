@@ -289,3 +289,15 @@ func TestPeerPendingEditAfterPurge(t *testing.T) {
 		t.Fatal("secret on remote")
 	}
 }
+
+func TestPurgeRejectsBadIDsWithoutMarker(t *testing.T) {
+	_, sa := newMachine(t, t.TempDir(), newIdentity(t))
+	for _, ids := range [][]string{nil, {""}} {
+		if _, err := sa.Purge(ctx, ids); err == nil {
+			t.Fatalf("ids %q: want error", ids)
+		}
+		if keys, _ := sa.Remote.List(ctx, purgePrefix); len(keys) != 0 {
+			t.Fatalf("marker written: %v", keys)
+		}
+	}
+}

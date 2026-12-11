@@ -167,8 +167,12 @@ type PurgeResult struct {
 	Skipped                  bool
 }
 
-// Purge order (marker, local, remote) lets a crash at any point recover by rerun or by the next sync.
+// Purge order (marker, local, remote) means a crash at any point is finished by rerunning Purge.
 func (s *Syncer) Purge(ctx context.Context, ids []string) (PurgeResult, error) {
+	// A bad marker on the remote would make every machine's sync fail, so validate first.
+	if len(ids) == 0 || slices.Contains(ids, "") {
+		return PurgeResult{}, errors.New("purge: ids must be non-empty")
+	}
 	unlock, skipped, err := s.begin(ctx)
 	if err != nil {
 		return PurgeResult{}, err
