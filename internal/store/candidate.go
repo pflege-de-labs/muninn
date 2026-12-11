@@ -31,6 +31,7 @@ func (s *Store) CreateCandidate(ctx context.Context, n NewMemory, replaces []str
 	if err := m.Validate(); err != nil {
 		return memory.Memory{}, err
 	}
+	m.ReplacedVersions = map[string]int64{}
 	err = s.withTx(ctx, func(tx *sql.Tx) error {
 		for _, r := range ids {
 			o, err := getTx(ctx, tx, r)
@@ -40,6 +41,7 @@ func (s *Store) CreateCandidate(ctx context.Context, n NewMemory, replaces []str
 			if o.Deleted || o.Status != memory.StatusApproved || o.ConflictOf != "" || o.Project != n.Project {
 				return fmt.Errorf("%s is not a live approved memory of project %q", r, n.Project)
 			}
+			m.ReplacedVersions[r] = o.Version
 		}
 		m, err = s.putTx(ctx, tx, m, "candidate")
 		return err
@@ -66,7 +68,7 @@ func (s *Store) Approve(ctx context.Context, id string) (m memory.Memory, err er
 		}
 		for _, r := range m.Replaces {
 			o, err := getTx(ctx, tx, r)
-			if err != nil || o.Deleted || o.Status != memory.StatusApproved || o.Version > m.Version {
+			if err != nil || o.Deleted || o.Status != memory.StatusApproved || o.Version != m.ReplacedVersions[r] {
 				return fmt.Errorf("replaced memory %s changed since the candidate was made: reject %s and run condense again", r, id)
 			}
 		}

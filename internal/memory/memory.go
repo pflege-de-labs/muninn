@@ -54,12 +54,14 @@ type Memory struct {
 	ArchiveReason string   `json:",omitempty"`
 	Keep          bool     `json:",omitempty"`
 	Replaces      []string `json:",omitempty"`
-	CreatedAt     time.Time
-	UpdatedAt     time.Time
-	Version       int64 // HLC, unix nanos
-	BaseVersion   int64 // version this edit was made from, 0 on create
-	UpdatedBy     string
-	Deleted       bool
+	// ReplacedVersions pins each replaced memory's version at proposal time for Approve.
+	ReplacedVersions map[string]int64 `json:",omitempty"`
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
+	Version          int64 // HLC, unix nanos
+	BaseVersion      int64 // version this edit was made from, 0 on create
+	UpdatedBy        string
+	Deleted          bool
 }
 
 const (

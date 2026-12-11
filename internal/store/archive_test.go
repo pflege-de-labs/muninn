@@ -260,7 +260,8 @@ func TestArchiveStaleRechecks(t *testing.T) {
 			s.Archive(ctx, id, "r")
 			s.Restore(ctx, id)
 		},
-		"recall": func(s *Store, id string) { s.Recall(ctx, id) },
+		"recall":  func(s *Store, id string) { s.Recall(ctx, id) },
+		"pending": func(s *Store, id string) { pend(t, s, id) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := open(t)
@@ -285,5 +286,21 @@ func TestArchiveStaleRechecks(t *testing.T) {
 	sqlx(t, s, `UPDATE meta SET value=? WHERE key='recall_since'`, old.UnixNano())
 	if m, ok, err := s.ArchiveStale(ctx, id, "r", cutoff); !ok || err != nil || m.Status != memory.StatusArchived {
 		t.Fatalf("stale row: %+v %v %v", m, ok, err)
+	}
+}
+
+func TestArchiveUnlessKept(t *testing.T) {
+	s := open(t)
+	kept, plain := mkID(t, s, "kept"), mkID(t, s, "plain")
+	s.Archive(ctx, kept, "r")
+	s.Restore(ctx, kept)
+	if _, ok, err := s.ArchiveUnlessKept(ctx, kept, "dup"); ok || err != nil {
+		t.Fatalf("kept: archived=%v err=%v", ok, err)
+	}
+	if g, _ := s.Get(ctx, kept); g.Status != memory.StatusApproved {
+		t.Fatalf("status %s", g.Status)
+	}
+	if m, ok, err := s.ArchiveUnlessKept(ctx, plain, "dup"); !ok || err != nil || m.ArchiveReason != "dup" {
+		t.Fatalf("plain: %+v %v %v", m, ok, err)
 	}
 }

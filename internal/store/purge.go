@@ -64,11 +64,13 @@ func (s *Store) PurgeTargets(ctx context.Context, ids []string) (rows []memory.M
 		return nil, nil, err
 	}
 	var src, derived string
+	// Conflict copies of a named synopsis are purged with it, so they do not block.
 	// #nosec G202 -- only a count of ? placeholders is concatenated; values are bound
 	err = s.db.QueryRowContext(ctx, `SELECT j.value, m.id FROM memories m, json_each(m.replaces) j
-		WHERE m.deleted=0 AND m.id NOT IN `+in+` AND j.value IN `+in+` LIMIT 1`, slices.Concat(args, args)...).Scan(&src, &derived)
+		WHERE m.deleted=0 AND m.id NOT IN `+in+` AND m.conflict_of NOT IN `+in+` AND j.value IN `+in+` LIMIT 1`,
+		slices.Concat(args, args, args)...).Scan(&src, &derived)
 	if err == nil {
-		return nil, nil, fmt.Errorf("%s was merged into %s: purge %s too", src, derived, derived)
+		return nil, nil, fmt.Errorf("%s is named by %s: purge %s too", src, derived, derived)
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return nil, nil, err
 	}

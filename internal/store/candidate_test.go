@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/pflege-de-labs/muninn/internal/memory"
 )
@@ -31,7 +32,7 @@ func TestMigrateV2(t *testing.T) {
 		t.Fatalf("schema_version = %s", v)
 	}
 	// Downgrade to a Plan A database, then reopen.
-	for _, q := range []string{`ALTER TABLE memories DROP COLUMN replaces`, `UPDATE meta SET value='1' WHERE key='schema_version'`} {
+	for _, q := range []string{`ALTER TABLE memories DROP COLUMN replaces`, `ALTER TABLE memories DROP COLUMN replaced_versions`, `UPDATE meta SET value='1' WHERE key='schema_version'`} {
 		if _, err := s.db.Exec(q); err != nil {
 			t.Fatal(err)
 		}
@@ -161,7 +162,7 @@ func TestPurgeRefusesDerived(t *testing.T) {
 	s := open(t)
 	a, b := two(t, s, "p")
 	c, _ := s.CreateCandidate(ctx, nm("p", "m"), []string{a.ID, b.ID})
-	if _, _, err := s.PurgeTargets(ctx, []string{a.ID}); err == nil || !strings.Contains(err.Error(), a.ID+" was merged into "+c.ID+": purge "+c.ID+" too") {
+	if _, _, err := s.PurgeTargets(ctx, []string{a.ID}); err == nil || !strings.Contains(err.Error(), a.ID+" is named by "+c.ID+": purge "+c.ID+" too") {
 		t.Fatalf("err = %v", err)
 	}
 	if _, _, err := s.PurgeTargets(ctx, []string{a.ID, c.ID}); err != nil {
@@ -182,3 +183,127 @@ func TestReplacesSyncs(t *testing.T) {
 		t.Fatal("sameContent must compare Replaces")
 	}
 }
+
+// remoteWins applies a newer remote snapshot of m so the local row becomes a conflict copy.
+func remoteWins(t *testing.T, s *Store, m memory.Memory) memory.Memory {
+	t.Helper()
+	m.Version, m.UpdatedBy, m.BaseVersion, m.Title = m.Version+1, "other", 0, "remote edit"
+	if _, err := s.ApplyRemote(ctx, "other", 1, []Op{{Seq: 1, Memory: m}}); err != nil {
+		t.Fatal(err)
+	}
+	cs := conflicts(t, s)
+	if len(cs) != 1 || cs[0].ConflictOf != m.ID {
+		t.Fatalf("copies = %+v", cs)
+	}
+	return cs[0]
+}
+
+func TestPurgeSynopsisWithConflictCopy(t *testing.T) {
+	s := open(t)
+	a, b := two(t, s, "p")
+	c, _ := s.CreateCandidate(ctx, nm("p", "m"), []string{a.ID, b.ID})
+	cp := remoteWins(t, s, c)
+	rows, _, err := s.PurgeTargets(ctx, []string{a.ID, c.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(rows, func(m memory.Memory) bool { return m.ID == cp.ID }) {
+		t.Fatalf("copy %s not a target: %+v", cp.ID, rows)
+	}
+}
+
+func TestApproveRefusesPeerEditAppliedLater(t *testing.T) {
+	a, b := pair(t)
+	x, y := two(t, a, "p")
+	exchange(t, a, b)
+	if _, err := b.Update(ctx, x.ID, Patch{Body: str("peer")}); err != nil {
+		t.Fatal(err)
+	}
+	// a's clock runs ahead, so the candidate's version exceeds b's edit.
+	clockAt(a, time.Now().Add(time.Hour))
+	c, err := a.CreateCandidate(ctx, nm("p", "m"), []string{x.ID, y.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	exchange(t, a, b)
+	if g, _ := a.Get(ctx, x.ID); g.Body != "peer" {
+		t.Fatalf("peer edit not applied: %+v", g)
+	}
+	if _, err := a.Approve(ctx, c.ID); err == nil || !strings.Contains(err.Error(), "reject") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestUpdateCandidateRefused(t *testing.T) {
+	s := open(t)
+	a, b := two(t, s, "p")
+	c, _ := s.CreateCandidate(ctx, nm("p", "m"), []string{a.ID, b.ID})
+	want := c.ID + " is a merge proposal: approve or reject it"
+	if _, err := s.Update(ctx, c.ID, Patch{Title: str("x")}); err == nil || err.Error() != want {
+		t.Fatalf("err = %v", err)
+	}
+	if err := s.Reject(ctx, c.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Update(ctx, c.ID, Patch{Title: str("x")}); err == nil || err.Error() != want {
+		t.Fatalf("rejected: err = %v", err)
+	}
+}
+
+func TestResolveKeepsCandidateStatus(t *testing.T) {
+	s := open(t)
+	a, b := two(t, s, "p")
+	c, _ := s.CreateCandidate(ctx, nm("p", "m"), []string{a.ID, b.ID})
+	cp := remoteWins(t, s, c)
+	m, err := s.Resolve(ctx, cp.ID)
+	if err != nil || m.Status != memory.StatusCandidate {
+		t.Fatalf("%+v %v", m, err)
+	}
+}
+
+// approveVsReject: a approves c while b rejects it, then they sync; the later clock wins.
+func approveVsReject(t *testing.T, rejectWins bool) {
+	a, b := pair(t)
+	x, y := two(t, a, "p")
+	c, _ := a.CreateCandidate(ctx, nm("p", "m"), []string{x.ID, y.ID})
+	exchange(t, a, b)
+	later := a
+	if rejectWins {
+		later = b
+	}
+	clockAt(later, time.Now().Add(time.Hour))
+	if _, err := a.Approve(ctx, c.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Reject(ctx, c.ID); err != nil {
+		t.Fatal(err)
+	}
+	exchange(t, a, b)
+	if !slices.Equal(rows(t, a), rows(t, b)) {
+		t.Fatalf("diverged:\n%v\n%v", rows(t, a), rows(t, b))
+	}
+	win := memory.StatusApproved
+	if rejectWins {
+		win = memory.StatusRejected
+	}
+	for _, s := range []*Store{a, b} {
+		if g, _ := s.Get(ctx, c.ID); g.Status != win {
+			t.Fatalf("c is %s, want %s", g.Status, win)
+		}
+		for _, id := range []string{x.ID, y.ID} {
+			if g, _ := s.Get(ctx, id); g.Status != memory.StatusArchived || g.ArchiveReason != "merged into "+c.ID {
+				t.Fatalf("replaced %+v", g)
+			}
+		}
+		cs := conflicts(t, s)
+		if len(cs) != 1 || cs[0].ConflictOf != c.ID {
+			t.Fatalf("copies = %+v", cs)
+		}
+	}
+	if m, err := a.Resolve(ctx, conflicts(t, a)[0].ID); err != nil || m.Status != win {
+		t.Fatalf("resolved %+v %v", m, err)
+	}
+}
+
+func TestApproveVsRejectApproveWins(t *testing.T) { approveVsReject(t, false) }
+func TestApproveVsRejectRejectWins(t *testing.T)  { approveVsReject(t, true) }

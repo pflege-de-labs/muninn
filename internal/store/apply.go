@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 
@@ -136,6 +137,10 @@ func (s *Store) Resolve(ctx context.Context, copyID string) (m memory.Memory, er
 		}
 		m = c
 		m.ID, m.ConflictOf, m.Status = orig.ID, "", memory.StatusApproved
+		// Resolving must not approve a proposal that nobody reviewed.
+		if orig.Status == memory.StatusCandidate || orig.Status == memory.StatusRejected {
+			m.Status = orig.Status
+		}
 		m.CreatedAt, m.BaseVersion, m.Keep = orig.CreatedAt, orig.Version, c.Keep || orig.Keep
 		if err := m.Validate(); err != nil {
 			return err
@@ -151,5 +156,6 @@ func (s *Store) Resolve(ctx context.Context, copyID string) (m memory.Memory, er
 // sameContent is true when nothing a human would want to review differs between the snapshots.
 func sameContent(a, b memory.Memory) bool {
 	return a.Title == b.Title && a.Body == b.Body && a.Applicability == b.Applicability &&
-		a.Kind == b.Kind && slices.Equal(a.Tags, b.Tags) && slices.Equal(a.Replaces, b.Replaces) && a.Status == b.Status
+		a.Kind == b.Kind && slices.Equal(a.Tags, b.Tags) && slices.Equal(a.Replaces, b.Replaces) &&
+		maps.Equal(a.ReplacedVersions, b.ReplacedVersions) && a.Status == b.Status
 }

@@ -79,6 +79,7 @@ func TestStaleSignals(t *testing.T) {
 		{"archived", func(s *Store, id string) { sqlx(t, s, `UPDATE memories SET status='archived' WHERE id=?`, id) }, false},
 		{"conflict copy", func(s *Store, id string) { sqlx(t, s, `UPDATE memories SET conflict_of='other' WHERE id=?`, id) }, false},
 		{"deleted", func(s *Store, id string) { sqlx(t, s, `UPDATE memories SET deleted=1 WHERE id=?`, id) }, false},
+		{"pending candidate", func(s *Store, id string) { pend(t, s, id) }, false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -95,6 +96,14 @@ func TestStaleSignals(t *testing.T) {
 				t.Fatalf("stale = %v, want %v", got, c.stale)
 			}
 		})
+	}
+}
+
+// pend makes id a replaced memory of a pending candidate; the other replaced memory is fresh.
+func pend(t *testing.T, s *Store, id string) {
+	t.Helper()
+	if _, err := s.CreateCandidate(ctx, nm("p", "syn"), []string{id, mkID(t, s, "other")}); err != nil {
+		t.Fatal(err)
 	}
 }
 

@@ -26,8 +26,15 @@ var migrations = []func(ctx context.Context, tx *sql.Tx, now time.Time) error{
 		return err
 	},
 	func(ctx context.Context, tx *sql.Tx, _ time.Time) error {
-		_, err := tx.ExecContext(ctx, `ALTER TABLE memories ADD COLUMN replaces TEXT NOT NULL DEFAULT '[]'`)
-		return err
+		for _, q := range []string{
+			`ALTER TABLE memories ADD COLUMN replaces TEXT NOT NULL DEFAULT '[]'`,
+			`ALTER TABLE memories ADD COLUMN replaced_versions TEXT NOT NULL DEFAULT '{}'`,
+		} {
+			if _, err := tx.ExecContext(ctx, q); err != nil {
+				return err
+			}
+		}
+		return nil
 	},
 }
 
@@ -66,10 +73,21 @@ func (s *Store) Archive(ctx context.Context, id, reason string) (m memory.Memory
 }
 
 // ArchiveStale archives id only if it is still stale, since a sync may have restored or recalled it after Stale.
-func (s *Store) ArchiveStale(ctx context.Context, id, reason string, before time.Time) (m memory.Memory, archived bool, err error) {
+func (s *Store) ArchiveStale(ctx context.Context, id, reason string, before time.Time) (memory.Memory, bool, error) {
+	return s.archiveIf(ctx, id, reason, staleWhere, memory.StatusApproved, before.UnixNano())
+}
+
+// ArchiveUnlessKept archives id unless keep is set at write time, since a restore can land after the caller read it.
+func (s *Store) ArchiveUnlessKept(ctx context.Context, id, reason string) (memory.Memory, bool, error) {
+	return s.archiveIf(ctx, id, reason, `keep=0`)
+}
+
+// archiveIf archives id only if its row matches where inside the same tx.
+func (s *Store) archiveIf(ctx context.Context, id, reason, where string, args ...any) (m memory.Memory, archived bool, err error) {
 	err = s.withTx(ctx, func(tx *sql.Tx) error {
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM memories WHERE id=? AND `+staleWhere+`)`,
-			id, memory.StatusApproved, before.UnixNano()).Scan(&archived); err != nil || !archived {
+		// #nosec G202 -- where is a constant from this package; values are bound
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM memories WHERE id=? AND `+where+`)`,
+			append([]any{id}, args...)...).Scan(&archived); err != nil || !archived {
 			return err
 		}
 		m, err = s.archiveTx(ctx, tx, id, reason)
