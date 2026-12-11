@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"time"
 
 	"github.com/pflege-de-labs/muninn/internal/memory"
@@ -85,4 +86,20 @@ func (s *Store) LastSeen(ctx context.Context, id string) (time.Time, error) {
 	var n int64
 	err := s.db.QueryRowContext(ctx, `SELECT `+lastSeenExpr+` FROM memories WHERE id=?`, id).Scan(&n)
 	return time.Unix(0, n).UTC(), err
+}
+
+// StatsPushed is the signature of the recalls last uploaded, empty if never.
+func (s *Store) StatsPushed(ctx context.Context) (string, error) {
+	var v string
+	err := s.db.QueryRowContext(ctx, `SELECT value FROM meta WHERE key='stats_pushed'`).Scan(&v)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return v, err
+}
+
+func (s *Store) MarkStatsPushed(ctx context.Context, sig string) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES ('stats_pushed', ?)
+		ON CONFLICT(key) DO UPDATE SET value=excluded.value`, sig)
+	return err
 }
