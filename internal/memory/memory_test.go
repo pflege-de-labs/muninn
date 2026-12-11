@@ -3,6 +3,7 @@ package memory
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func validMemory() Memory {
@@ -72,5 +73,23 @@ func TestParseKind(t *testing.T) {
 		if !strings.Contains(err.Error(), s) {
 			t.Fatalf("error %q does not list valid kind %q", err, s)
 		}
+	}
+}
+
+func TestPurgedPlaceholder(t *testing.T) {
+	now := time.Now().UTC()
+	m := Memory{ID: "i", Project: "p", Title: "t", Body: "b", Applicability: "a", Kind: KindGotcha, Tags: []string{"x"},
+		Source: SourceHuman, Status: StatusConflict, ConflictOf: "c", CreatedAt: now, UpdatedAt: now.Add(1),
+		Version: 7, BaseVersion: 3, UpdatedBy: "m"}
+	p := m.Purged()
+	if p.ID != m.ID || p.ConflictOf != m.ConflictOf || p.Status != m.Status || !p.CreatedAt.Equal(m.CreatedAt) ||
+		!p.UpdatedAt.Equal(m.UpdatedAt) || p.Version != m.Version || p.BaseVersion != m.BaseVersion || p.UpdatedBy != m.UpdatedBy {
+		t.Fatalf("kept fields differ: %+v", p)
+	}
+	if !p.Deleted || p.Title != "" || p.Body != "" || p.Project != "" || p.Applicability != "" || p.Kind != "" || p.Source != "" || p.Tags != nil {
+		t.Fatalf("content not emptied: %+v", p)
+	}
+	if err := p.Validate(); err != nil {
+		t.Fatal(err)
 	}
 }
