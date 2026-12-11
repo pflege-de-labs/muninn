@@ -69,6 +69,7 @@ func (c *SearchCmd) Run(g *Globals, r *rt) error {
 type ListCmd struct {
 	Scope     *string `enum:"project,global,all" help:"project (default), global or all; all by default with --conflicts."`
 	Conflicts bool    `help:"Only open conflict copies."`
+	Archived  bool    `help:"Only archived memories, with their reason."`
 }
 
 func (c *ListCmd) Run(g *Globals, r *rt) error {
@@ -78,6 +79,9 @@ func (c *ListCmd) Run(g *Globals, r *rt) error {
 	}
 	defer st.Close()
 	f := store.ListFilter{Conflicts: c.Conflicts}
+	if c.Archived {
+		f.Status = memory.StatusArchived
+	}
 	scope := "project"
 	if c.Conflicts {
 		scope = "all" // conflicts need the user's attention wherever they are
@@ -100,6 +104,9 @@ func (c *ListCmd) Run(g *Globals, r *rt) error {
 	}
 	for _, m := range ms {
 		fmt.Fprintln(r.out, line(m))
+		if c.Archived {
+			fmt.Fprintln(r.out, "    "+m.ArchiveReason)
+		}
 	}
 	return nil
 }

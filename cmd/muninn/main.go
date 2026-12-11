@@ -27,6 +27,7 @@ type Globals struct {
 	Remote       string           `help:"s3://bucket/prefix or file:///path; empty = local only."`
 	S3           remote.S3Config  `embed:"" prefix:"s3-"`
 	SyncInterval time.Duration    `default:"5m" help:"Background sync interval in mcp."`
+	ArchiveAfter time.Duration    `default:"4320h" help:"Archive memories not recalled for this long (muninn condense)."`
 	DataDir      string           `default:"${data_dir}" hidden:""`
 	KeyFile      string           `default:"${key_file}" hidden:""`
 	JSON         bool             `help:"JSON output for read commands."`
@@ -47,6 +48,8 @@ type CLI struct {
 	Resolve    ResolveCmd    `cmd:"" help:"Accept a conflict copy as the new version."`
 	Reidentify ReidentifyCmd `cmd:"" help:"Give this database a new machine id (after copying or restoring it)."`
 	Purge      PurgeCmd      `cmd:"" help:"Remove a memory's content from this machine and the remote (irreversible)."`
+	Condense   CondenseCmd   `cmd:"" help:"Archive memories nobody recalled for archive-after."`
+	Restore    RestoreCmd    `cmd:"" help:"Bring back an archived memory and never archive it automatically again."`
 	Hook       HookCmd       `cmd:"" help:"Agent harness hooks (read hook JSON on stdin)."`
 	Man        ManCmd        `cmd:"" help:"Print the man page."`
 	Completion CompletionCmd `cmd:"" help:"Print a shell completion script."`
