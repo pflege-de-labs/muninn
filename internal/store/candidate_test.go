@@ -279,19 +279,20 @@ func approveVsReject(t *testing.T, rejectWins bool) {
 		t.Fatal(err)
 	}
 	exchange(t, a, b)
+	exchange(t, a, b) // ships the restores the first exchange made
 	if !slices.Equal(rows(t, a), rows(t, b)) {
 		t.Fatalf("diverged:\n%v\n%v", rows(t, a), rows(t, b))
 	}
-	win := memory.StatusApproved
+	win, replaced, reason := memory.StatusApproved, memory.StatusArchived, "merged into "+c.ID
 	if rejectWins {
-		win = memory.StatusRejected
+		win, replaced, reason = memory.StatusRejected, memory.StatusApproved, ""
 	}
 	for _, s := range []*Store{a, b} {
 		if g, _ := s.Get(ctx, c.ID); g.Status != win {
 			t.Fatalf("c is %s, want %s", g.Status, win)
 		}
 		for _, id := range []string{x.ID, y.ID} {
-			if g, _ := s.Get(ctx, id); g.Status != memory.StatusArchived || g.ArchiveReason != "merged into "+c.ID {
+			if g, _ := s.Get(ctx, id); g.Status != replaced || g.ArchiveReason != reason || g.Keep {
 				t.Fatalf("replaced %+v", g)
 			}
 		}

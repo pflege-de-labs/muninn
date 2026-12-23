@@ -68,16 +68,11 @@ func Run(ctx context.Context, st *store.Store, o Options) (Report, error) {
 			}
 			rep.Candidates = append(rep.Candidates, c)
 		}
-		// an untouched cluster is not sent again until one of its memories changes
-		if !o.DryRun && proposed == 0 && len(p.Archive) == 0 {
-			if err := st.MarkUntouched(ctx, signature(cl)); err != nil {
-				return rep, err
-			}
-		}
 		for _, a := range p.Archive {
 			if byID[a.ID].Keep {
 				continue
 			}
+			proposed++
 			if !o.DryRun {
 				_, ok, err := st.ArchiveUnlessKept(ctx, a.ID, a.Reason)
 				if err != nil {
@@ -85,10 +80,17 @@ func Run(ctx context.Context, st *store.Store, o Options) (Report, error) {
 					continue
 				}
 				if !ok {
+					proposed--
 					continue
 				}
 			}
 			rep.Archived = append(rep.Archived, a)
+		}
+		// a cluster that changed nothing is not sent again until one of its memories changes
+		if !o.DryRun && proposed == 0 {
+			if err := st.MarkUntouched(ctx, signature(cl)); err != nil {
+				return rep, err
+			}
 		}
 	}
 	return rep, nil

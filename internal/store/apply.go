@@ -46,6 +46,9 @@ func (s *Store) ApplyRemote(ctx context.Context, machine string, lastSeq int64, 
 				return fmt.Errorf("apply op %d of %s: %w", o.Seq, machine, err)
 			}
 		}
+		if err := s.unmergeRejectedTx(ctx, tx); err != nil {
+			return err
+		}
 		_, err := tx.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`,
 			appliedKey(machine), strconv.FormatInt(lastSeq, 10))
 		return err
@@ -119,6 +122,39 @@ func (s *Store) applyTx(ctx context.Context, tx *sql.Tx, in memory.Memory, res *
 		return err
 	}
 	return logTx(ctx, tx, cp, "conflict")
+}
+
+// unmergeRejectedTx brings back memories archived by an approve that lost to a concurrent reject of the same proposal.
+func (s *Store) unmergeRejectedTx(ctx context.Context, tx *sql.Tx) error {
+	rows, err := tx.QueryContext(ctx, `SELECT m.id FROM memories m JOIN memories c ON m.archive_reason = 'merged into ' || c.id
+		WHERE m.deleted=0 AND m.status='archived' AND c.deleted=0 AND c.status='rejected'`)
+	if err != nil {
+		return err
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	for _, id := range ids {
+		m, err := getTx(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		m.BaseVersion = m.Version
+		m.Status, m.ArchiveReason = memory.StatusApproved, ""
+		if _, err := s.putTx(ctx, tx, m, "restore"); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Resolve makes the copy's content the new version of the original (undeleting it) and tombstones the copy.
