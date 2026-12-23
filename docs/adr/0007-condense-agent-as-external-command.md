@@ -24,6 +24,17 @@ it once per cluster with `sh -c` and a timeout, and validates the answer strictl
 ids must come from the cluster, and every synopsis must pass `Validate`. An answer
 that fails validation skips the cluster.
 
+The agent reads memory text, and that text can hold instructions. Muninn therefore
+isolates the agent from the user's own agent setup:
+
+* The command runs in the system temp directory, not in the current project.
+* Its environment holds `MUNINN_CONDENSE_AGENT=1`. With this marker, muninn hooks print
+  nothing, and `muninn mcp` refuses to start. The agent cannot call muninn tools.
+* The command runs in its own process group, which is killed at the timeout. Its
+  output is capped.
+* The README example turns off MCP servers, tools and customizations:
+  `claude -p --safe-mode --strict-mcp-config --tools ""`.
+
 ### Consequences
 
 * Good: muninn itself makes no new network calls. The user decides where plaintext
@@ -33,3 +44,5 @@ that fails validation skips the cluster.
 * Bad: the quality depends on the configured model. `--dry-run` shows the proposals
   before anything changes.
 * Bad: `claude -p` sends plaintext memories to the Anthropic API. The docs say so.
+* Bad: the isolation depends on the command. A wrapper script that loads its own
+  tools or settings is outside muninn's control.

@@ -106,8 +106,16 @@ Fields and statuses:
 
 - New field `Replaces` (list of memory ids). Schema version 2 adds the column
   `replaces`.
+- New field `ReplacedVersions` (memory id to version). It records the version of each
+  replaced memory when the candidate is made. Schema version 2 also adds the column
+  `replaced_versions`.
 - A merge proposal is a memory with `status=candidate`, `source=distilled` and
   `Replaces` set. Search and default `list` do not show it.
+- Candidates and rejected candidates cannot be edited. `muninn approve` and
+  `muninn reject` are the only way to change them. Resolving a conflict copy keeps the
+  status of a candidate or rejected original.
+- The Plan A stale rule skips memories that a pending candidate replaces, so a
+  proposal never loses its memories while it waits for review.
 
 Clustering:
 
@@ -115,10 +123,21 @@ Clustering:
 - Groups never mix projects. A merge only joins memories with the same `Project`
   (global memories form their own group).
 - Greedy and deterministic: walk the memories oldest first. For each memory that is
-  not yet in a cluster, search with its title and tags in its own project. The
-  cluster is the memory plus up to 5 hits that are not yet in a cluster. Clusters of
-  one are skipped.
+  not yet in a cluster, search its own project once for each word of its title and
+  tags. Words shorter than 3 letters and common English stopwords do not count. The
+  search also matches the body. A hit joins the cluster if it shares at least 2
+  distinct words with the memory. The cluster is the memory plus up to 5 such hits
+  that are not yet in a cluster. Clusters of one are skipped.
+- One search per word is needed because `Search` requires every word to match. A
+  search for the whole title finds only the memory itself.
 - A cluster whose id set equals the `Replaces` set of a rejected candidate is skipped.
+  A merge whose `Replaces` set equals a rejected set is dropped too, also inside a
+  larger cluster.
+- A cluster that changed nothing is not sent again until one of its memories changes.
+  This covers a cluster with no proposal, and a cluster whose proposals were all
+  dropped as rejected or as archives of kept memories. Its signature is the sorted
+  list of `id:version` pairs, stored in the local meta key `condense_untouched`. This
+  list does not sync.
 - `--max-clusters` (default 20) caps the agent calls per run.
 
 Agent contract (ADR 0007):
@@ -126,7 +145,9 @@ Agent contract (ADR 0007):
 - Config key `condense-agent`, for example `claude -p`. No default. Without it,
   `muninn condense` runs only the Plan A rule and says so.
 - muninn runs the command with `sh -c`, once per cluster, with a timeout of 5 minutes.
-  Stdin holds a fixed prompt and the cluster as JSON. Stdout must hold one JSON object:
+  The command runs in its own process group, and the whole group is killed at the
+  timeout. Stdin holds a fixed prompt and the cluster as JSON. Stdout must hold one
+  JSON object:
 
 ```json
 {
@@ -135,30 +156,46 @@ Agent contract (ADR 0007):
 }
 ```
 
-- muninn reads the text from the first `{` to the last `}`. If the output fails
-  validation, muninn skips the cluster and reports it.
+- muninn reads the text from the first `{` to the last `}` and refuses unknown JSON
+  fields. If the output fails validation, muninn skips the cluster and reports it.
   - Every id must come from the cluster.
   - A merge replaces 2 or more distinct ids.
   - An id is in at most one action.
   - Each synopsis passes `Validate`.
-  - Each archive has a reason.
+  - Each archive has a reason of at most 200 characters without control characters.
+- Stdout is capped at 1 MiB, and a longer answer skips the cluster. Stderr is cut at
+  64 KiB. Control characters in stderr become spaces before muninn prints it.
+- The agent is isolated from the user's own agent setup (ADR 0007):
+  - It runs in the system temp directory, so project settings and instructions of the
+    current directory do not apply.
+  - Its environment holds `MUNINN_CONDENSE_AGENT=1`. With this marker, every
+    `muninn hook` command prints nothing, and `muninn mcp` refuses to start.
 - Merges become candidates. Archives apply at once, except for memories with `Keep`.
+  muninn checks `Keep` again when it writes the archive, because a sync can restore the
+  memory while the agent runs.
 - The docs warn that `claude -p` sends plaintext memories to the Anthropic API.
 
 Review commands (CLI only):
 
 - `muninn review` lists pending candidates, each with the titles it replaces.
 - `muninn approve <id>`: the candidate becomes `approved`, and each replaced memory is
-  archived with reason `merged into <id>`. If a replaced memory changed after the
-  candidate was made, approve refuses and says to reject and run condense again.
+  archived with reason `merged into <id>`. If the version of a replaced memory differs
+  from the one in `ReplacedVersions`, or the memory is no longer approved, approve
+  refuses and says to reject and run condense again. This also catches an edit from
+  another machine that arrives after the candidate.
 - `muninn reject <id>`: the candidate becomes `rejected` and stays as the record that
   stops the same proposal.
 - If candidates wait, the session-start hook adds one line: tell the user to run
   `muninn review`.
+- If one machine approves a candidate and another rejects it before they sync, the
+  later decision wins and the other becomes a conflict copy. If the reject wins, the
+  sync that applies it brings the replaced memories back as approved, without `Keep`.
+  The restore is a logged op, so every machine converges.
 
 Purge: a synopsis holds text of the memories it replaces. If a live memory of any status
 (rejected candidates included) names an id in `Replaces`, `PurgeTargets` refuses that id. The exception is a
-purge that also names the derived memory. The error names the derived memory.
+purge that also names the derived memory. Conflict copies of the purged memories do
+not count, because the purge removes them too. The error names the derived memory.
 
 ## Left to the builder
 
