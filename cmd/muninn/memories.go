@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"unicode"
 
 	"github.com/pflege-de-labs/muninn/internal/memory"
 	"github.com/pflege-de-labs/muninn/internal/store"
@@ -26,7 +27,17 @@ func line(m memory.Memory) string {
 	if scope == "" {
 		scope = "global"
 	}
-	return fmt.Sprintf("%s  %-17s %s  [%s]", m.ID, m.Kind, m.Title, scope)
+	return fmt.Sprintf("%s  %-17s %s  [%s]", m.ID, m.Kind, plain(m.Title), scope)
+}
+
+// plain turns control characters into spaces, so a synced title cannot drive the terminal.
+func plain(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, s)
 }
 
 // scopes: current project plus global; outside a repo, global only.

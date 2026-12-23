@@ -10,7 +10,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode"
 
+	"github.com/pflege-de-labs/muninn/internal/memory"
 	"github.com/pflege-de-labs/muninn/internal/store"
 )
 
@@ -373,5 +375,17 @@ func TestMCPDisabledInsideCondenseAgent(t *testing.T) {
 	h.env["MUNINN_CONDENSE_AGENT"] = "1"
 	if _, _, err := run([]string{"mcp"}, h.env); err == nil || err.Error() != "muninn mcp is disabled inside the condense agent" {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestTitleControlCharsNotPrinted(t *testing.T) {
+	m := memory.Memory{ID: "id", Kind: memory.KindGotcha, Title: "red\x1b[31m title\nnext\x07"}
+	for name, s := range map[string]string{"line": line(m), "plain": plain(m.Title), "oneLine": oneLine(m.Title)} {
+		if strings.IndexFunc(s, unicode.IsControl) >= 0 {
+			t.Errorf("%s keeps control characters: %q", name, s)
+		}
+	}
+	if got := plain(m.Title); got != "red [31m title next " {
+		t.Errorf("plain = %q", got)
 	}
 }

@@ -52,7 +52,7 @@ const (
 )
 
 func oneLine(s string) string {
-	s = strings.Join(strings.Fields(s), " ")
+	s = strings.Join(strings.Fields(plain(s)), " ")
 	return strings.NewReplacer("<", "‹", ">", "›").Replace(s)
 }
 
