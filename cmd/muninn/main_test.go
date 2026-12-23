@@ -389,3 +389,13 @@ func TestTitleControlCharsNotPrinted(t *testing.T) {
 		t.Errorf("plain = %q", got)
 	}
 }
+
+func TestPlainTextKeepsLayoutDropsEscapes(t *testing.T) {
+	got := plainText("line one\n\tindent \x1b[2Jcleared\r\u202eevil\u2066")
+	if want := "line one\n\tindent  [2Jcleared  evil "; got != want {
+		t.Errorf("plainText = %q, want %q", got, want)
+	}
+	if got := plain("a\u202eb\u200fc"); got != "a b c" {
+		t.Errorf("plain keeps bidi controls: %q", got)
+	}
+}

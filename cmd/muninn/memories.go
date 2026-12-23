@@ -30,10 +30,15 @@ func line(m memory.Memory) string {
 	return fmt.Sprintf("%s  %-17s %s  [%s]", m.ID, m.Kind, plain(m.Title), scope)
 }
 
-// plain turns control characters into spaces, so a synced title cannot drive the terminal.
-func plain(s string) string {
+// plain turns control and bidi characters into spaces, so synced text cannot drive the terminal or reorder what it shows.
+func plain(s string) string { return scrub(s, "") }
+
+// plainText is plain for multi-line text such as a body: it keeps newlines and tabs.
+func plainText(s string) string { return scrub(s, "\n\t") }
+
+func scrub(s, keep string) string {
 	return strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
+		if (unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r)) && !strings.ContainsRune(keep, r) {
 			return ' '
 		}
 		return r
@@ -116,7 +121,7 @@ func (c *ListCmd) Run(g *Globals, r *rt) error {
 	for _, m := range ms {
 		fmt.Fprintln(r.out, line(m))
 		if c.Archived {
-			fmt.Fprintln(r.out, "    "+m.ArchiveReason)
+			fmt.Fprintln(r.out, "    "+plain(m.ArchiveReason))
 		}
 	}
 	return nil
@@ -145,9 +150,9 @@ func (c *ShowCmd) Run(g *Globals, r *rt) error {
 		return g.printJSON(r, map[string]any{"memory": m, "conflicts": conflicts})
 	}
 	fmt.Fprintf(r.out, "%s\napplicability: %s\ntags: %s\nsource: %s  status: %s  updated: %s\n\n%s\n",
-		line(m), m.Applicability, strings.Join(m.Tags, ", "), m.Source, m.Status, m.UpdatedAt.Format("2006-01-02 15:04"), m.Body)
+		line(m), plain(m.Applicability), plain(strings.Join(m.Tags, ", ")), m.Source, m.Status, m.UpdatedAt.Format("2006-01-02 15:04"), plainText(m.Body))
 	for _, c := range conflicts {
-		fmt.Fprintf(r.out, "\nOPEN CONFLICT %s (resolve with `muninn resolve %s`)\n%s\n", c.ID, c.ID, c.Body)
+		fmt.Fprintf(r.out, "\nOPEN CONFLICT %s (resolve with `muninn resolve %s`)\n%s\n", c.ID, c.ID, plainText(c.Body))
 	}
 	return nil
 }
