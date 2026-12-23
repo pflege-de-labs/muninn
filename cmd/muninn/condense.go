@@ -102,17 +102,17 @@ func (c *CondenseCmd) report(r *rt, st *store.Store, rep condense.Report) error 
 		if m.ID != "" { // dry-run proposals are unsaved
 			id = m.ID + "  "
 		}
-		fmt.Fprintf(r.out, "%spropose %s%s\n", verb, id, m.Title)
+		fmt.Fprintf(r.out, "%spropose %s%s\n", verb, id, plain(m.Title))
 		for _, id := range m.Replaces {
 			title := id // a replaced row can vanish to a concurrent sync; the report must still print
 			if o, err := st.Get(r.ctx, id); err == nil {
 				title = o.Title
 			}
-			fmt.Fprintf(r.out, "    replaces %s\n", title)
+			fmt.Fprintf(r.out, "    replaces %s\n", plain(title))
 		}
 	}
 	for _, a := range rep.Archived {
-		fmt.Fprintf(r.out, "%sarchive %s\n    %s\n    restore with: muninn restore %s\n", verb, a.ID, a.Reason, a.ID)
+		fmt.Fprintf(r.out, "%sarchive %s\n    %s\n    restore with: muninn restore %s\n", verb, a.ID, plain(a.Reason), a.ID)
 	}
 	for _, err := range rep.Skipped {
 		fmt.Fprintf(r.out, "skipped a group: %v\n", err)
