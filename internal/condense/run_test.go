@@ -69,6 +69,9 @@ func TestRunKeepsKeep(t *testing.T) {
 	if len(rep.Archived) != 0 || len(ar) != 0 {
 		t.Fatalf("%+v %+v", rep, ar)
 	}
+	if n := clusterCount(t, st); n != 0 {
+		t.Fatalf("cluster whose only archive was kept is proposed again: %d", n)
+	}
 }
 
 func TestRunArchives(t *testing.T) {

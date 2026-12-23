@@ -211,7 +211,7 @@ muninn reject <id>     # keep a record, so muninn does not propose the same merg
 
 `muninn approve` archives the replaced memories with the reason `merged into <id>`. It refuses if one of them changed after the proposal. The session-start hook tells the agent when proposals wait for review.
 
-If one machine approves a proposal and another rejects it before they sync, the later decision wins. The other decision shows as a conflict, and the replaced memories stay archived.
+If one machine approves a proposal and another rejects it before they sync, the later decision wins. The other decision shows as a conflict. If the reject wins, the next sync brings the replaced memories back.
 
 Example, with the Claude Code CLI:
 
