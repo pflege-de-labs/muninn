@@ -333,9 +333,10 @@ If your agent has no MCP prompts, give it these steps:
    only after the user agrees. Follow the branch and review rules of the repository.
 9. In the description, write one line for each memory: a paraphrased title, the decision,
    the concept path and the reason. Do not include memory text or memory ids.
-10. After the pull request is open, tag each memory with `memory_update`. A skip because a
-    concept already covers the memory gets the tag of that concept. `memory_update`
-    replaces all tags, so send the old tags plus the new one.
+10. After the pull request is open, tag each memory with `memory_update`. The tag is
+    `okf:<owner>/<repo>/<concept path without .md>`. A skip because a concept already covers
+    the memory gets the tag of that concept. `memory_update` replaces all tags, so send the
+    old tags plus the new one.
 
 If `AGENTS.md` or the manifest conflicts with these steps, the repository wins. Steps 5
 and 8 always apply. If the repository requires something that the agent cannot provide,
