@@ -3,13 +3,19 @@ package mcpserver
 
 import (
 	"context"
+	_ "embed"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/pflege-de-labs/muninn/internal/memory"
 	"github.com/pflege-de-labs/muninn/internal/store"
+	"github.com/pflege-de-labs/muninn/internal/topics"
 )
+
+//go:embed okf_contribute.md
+var contributeGuide string
 
 type searchIn struct {
 	Query   string `json:"query" jsonschema:"search terms"`
@@ -76,6 +82,16 @@ type idOut struct {
 
 type okOut struct {
 	OK bool `json:"ok"`
+}
+
+type topicsIn struct {
+	Limit int    `json:"limit,omitempty" jsonschema:"max topics (default 20)"`
+	All   bool   `json:"all,omitempty" jsonschema:"include memories already contributed"`
+	Repo  string `json:"repo,omitempty" jsonschema:"only leave out memories contributed to <owner>/<repo>"`
+}
+
+type topicsOut struct {
+	Topics []topics.Topic `json:"topics"`
 }
 
 // New builds the server; project is the default scope for search and save.
@@ -163,7 +179,27 @@ func New(st *store.Store, project, version string) *mcp.Server {
 			}
 			return nil, okOut{true}, st.Delete(ctx, in.ID)
 		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "memory_topics", Description: "Group related memories across projects, largest topic first."},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in topicsIn) (*mcp.CallToolResult, topicsOut, error) {
+			if err := topics.CheckRepo(in.Repo); err != nil {
+				return nil, topicsOut{}, err
+			}
+			groups, err := topics.Groups(ctx, st, topics.Options{Limit: in.Limit, All: in.All, Repo: in.Repo})
+			return nil, topicsOut{topics.Topics(groups)}, err
+		})
+
+	s.AddPrompt(&mcp.Prompt{Name: "okf_contribute", Description: "Offer memories to an OKF bundle repository as a pull request.",
+		Arguments: []*mcp.PromptArgument{{Name: "memories", Description: "memory ids or a topic label"}}}, contribute)
 	return s
+}
+
+func contribute(_ context.Context, req *mcp.GetPromptRequest) (*mcp.GetPromptResult, error) {
+	text := strings.TrimSpace(contributeGuide)
+	if a := req.Params.Arguments["memories"]; a != "" {
+		text += "\n\nMemories or topic: " + a
+	}
+	return &mcp.GetPromptResult{Messages: []*mcp.PromptMessage{{Role: "user", Content: &mcp.TextContent{Text: text}}}}, nil
 }
 
 var errConflictCopy = errors.New("conflict copies are resolved by the user with `muninn resolve`")

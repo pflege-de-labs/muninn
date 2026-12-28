@@ -6,4 +6,5 @@ const Instructions = `muninn stores lessons learned across coding sessions.
 - Search first to avoid duplicates; update an existing memory instead of saving a new one.
 - Set applicability to say when the lesson applies; use global=true for cross-project lessons.
 - If memory_get lists open_conflicts, tell the user; never resolve, edit or delete conflict copies yourself.
-- Never store secrets, credentials, hostnames, customer or personal data.`
+- Never store secrets, credentials, hostnames, customer or personal data.
+- To offer memories to an OKF bundle, use the okf_contribute prompt.`

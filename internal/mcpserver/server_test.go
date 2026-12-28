@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -64,10 +65,10 @@ func count(t *testing.T, cs *mcp.ClientSession) int {
 func TestToolsListed(t *testing.T) {
 	cs, _ := setup(t, "p")
 	r, err := cs.ListTools(ctx, nil)
-	if err != nil || len(r.Tools) != 5 {
+	if err != nil || len(r.Tools) != 6 {
 		t.Fatalf("%v %v", r, err)
 	}
-	want := map[string]bool{"memory_search": true, "memory_get": true, "memory_save": true, "memory_update": true, "memory_delete": true}
+	want := map[string]bool{"memory_search": true, "memory_get": true, "memory_save": true, "memory_update": true, "memory_delete": true, "memory_topics": true}
 	for _, tl := range r.Tools {
 		delete(want, tl.Name)
 	}
@@ -241,5 +242,58 @@ func TestSearchSurvivesRecallFailure(t *testing.T) {
 	res, out := call(t, cs, "memory_search", map[string]any{"query": "podman"})
 	if res.IsError || len(out["results"].([]any)) != 1 {
 		t.Fatalf("%+v %v", res, out)
+	}
+}
+
+func TestTopicsTool(t *testing.T) {
+	cs, _ := setup(t, "p")
+	for i, title := range []string{"renovate custom manager regex", "renovate custom manager datasource", "renovate custom manager versioning"} {
+		save(t, cs, map[string]any{"title": title, "body": title + " details", "project": []string{"p", "q", "p"}[i]})
+	}
+	res, out := call(t, cs, "memory_topics", map[string]any{})
+	if res.IsError {
+		t.Fatalf("%+v", res.Content)
+	}
+	ts := out["topics"].([]any)
+	if len(ts) != 1 {
+		t.Fatalf("%v", out)
+	}
+	if g := ts[0].(map[string]any); fmt.Sprintf("%v %v", g["count"], g["projects"]) != "3 2" {
+		t.Fatalf("%v", g)
+	}
+}
+
+func TestTopicsToolBadRepo(t *testing.T) {
+	cs, _ := setup(t, "p")
+	res, _ := call(t, cs, "memory_topics", map[string]any{"repo": "brain"})
+	if !res.IsError || !strings.Contains(res.Content[0].(*mcp.TextContent).Text, "<owner>/<repo>") {
+		t.Fatalf("%+v", res)
+	}
+}
+
+func TestContributePrompt(t *testing.T) {
+	cs, _ := setup(t, "p")
+	l, err := cs.ListPrompts(ctx, nil)
+	if err != nil || len(l.Prompts) != 1 || l.Prompts[0].Name != "okf_contribute" {
+		t.Fatalf("%+v %v", l, err)
+	}
+	get := func(args map[string]string) string {
+		r, err := cs.GetPrompt(ctx, &mcp.GetPromptParams{Name: "okf_contribute", Arguments: args})
+		if err != nil || len(r.Messages) != 1 || r.Messages[0].Role != "user" {
+			t.Fatalf("%+v %v", r, err)
+		}
+		return r.Messages[0].Content.(*mcp.TextContent).Text
+	}
+	text := get(map[string]string{"memories": "abc"})
+	for _, want := range []string{"AGENTS.md", "status: draft", "muninn lessons from", "okf:", "memory_get", "memory_update", "memory_topics"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("guide misses %q", want)
+		}
+	}
+	if !strings.HasSuffix(text, "\n\nMemories or topic: abc") {
+		t.Errorf("argument not appended: %q", text)
+	}
+	if strings.Contains(get(nil), "Memories or topic:") {
+		t.Error("suffix without argument")
 	}
 }
