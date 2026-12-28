@@ -46,8 +46,46 @@ func scanDraft(r scanner) (Draft, error) {
 	return d, json.Unmarshal([]byte(tags), &d.Tags)
 }
 
-// AddDraft stores a pending draft; it validates now so approve cannot fail on content later.
-func (s *Store) AddDraft(ctx context.Context, d Draft) (Draft, error) {
+// AddDraft stores a pending draft.
+func (s *Store) AddDraft(ctx context.Context, d Draft) (out Draft, err error) {
+	err = s.withTx(ctx, func(tx *sql.Tx) (err error) {
+		out, err = s.addDraftTx(ctx, tx, d)
+		return err
+	})
+	if err != nil {
+		return Draft{}, err
+	}
+	return out, nil
+}
+
+// CommitSession stores the drafts and marks the session done together, so a failure never leaves half of it.
+func (s *Store) CommitSession(ctx context.Context, id string, size int64, drafts []Draft) (out []Draft, err error) {
+	err = s.withTx(ctx, func(tx *sql.Tx) error {
+		for _, d := range drafts {
+			d, err := s.addDraftTx(ctx, tx, d)
+			if err != nil {
+				return err
+			}
+			out = append(out, d)
+		}
+		res, err := tx.ExecContext(ctx, `UPDATE sessions SET state=?, distilled_size=? WHERE id=?`, SessionDone, size, id)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		if err == nil && n == 0 {
+			return ErrNotFound
+		}
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// addDraftTx validates on insert so approve cannot fail on content later.
+func (s *Store) addDraftTx(ctx context.Context, tx *sql.Tx, d Draft) (Draft, error) {
 	m := memory.Memory{Title: d.Title, Body: d.Body, Applicability: d.Applicability, Kind: d.Kind}
 	if err := m.Validate(); err != nil {
 		return Draft{}, err
@@ -64,7 +102,7 @@ func (s *Store) AddDraft(ctx context.Context, d Draft) (Draft, error) {
 	if err != nil {
 		return Draft{}, err
 	}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO drafts(`+draftCols+`) VALUES (?,?,?,?,?,?,?,?,?,?)`,
+	_, err = tx.ExecContext(ctx, `INSERT INTO drafts(`+draftCols+`) VALUES (?,?,?,?,?,?,?,?,?,?)`,
 		d.ID, d.SessionID, d.Project, d.Title, d.Body, d.Applicability, d.Kind, string(tags), d.CreatedAt.UnixNano(), d.State)
 	if err != nil {
 		return Draft{}, err

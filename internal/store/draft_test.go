@@ -176,3 +176,75 @@ func TestDraftsNotInOpLog(t *testing.T) {
 		t.Fatalf("ops = %d, want 0", n)
 	}
 }
+
+func sessionState(t *testing.T, s *Store, id string) (state string, size int64) {
+	t.Helper()
+	if err := s.db.QueryRowContext(ctx, `SELECT state, distilled_size FROM sessions WHERE id=?`, id).Scan(&state, &size); err != nil {
+		t.Fatal(err)
+	}
+	return state, size
+}
+
+func TestCommitSession(t *testing.T) {
+	s := open(t)
+	if err := s.RecordSession(ctx, "s1", "/x", "p", 10, true); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.CommitSession(ctx, "s1", 10, []Draft{nd("p", "a"), nd("", "b")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored, err := s.Drafts(ctx, DraftPending)
+	if err != nil || !reflect.DeepEqual(got, stored) || len(got) != 2 {
+		t.Fatalf("got = %+v, stored = %+v, %v", got, stored, err)
+	}
+	if state, size := sessionState(t, s, "s1"); state != SessionDone || size != 10 {
+		t.Fatalf("state = %s %d", state, size)
+	}
+}
+
+func TestCommitSessionIsAllOrNothing(t *testing.T) {
+	invalid := nd("p", "boom")
+	invalid.Body = ""
+	for name, c := range map[string]struct {
+		last    Draft
+		trigger string
+	}{
+		"invalid draft": {last: invalid},
+		"insert fails": {nd("p", "boom"), `CREATE TRIGGER t BEFORE INSERT ON drafts WHEN NEW.title='boom'
+			BEGIN SELECT RAISE(ABORT, 'boom'); END`},
+		"session update fails": {nd("p", "b"), `CREATE TRIGGER t BEFORE UPDATE ON sessions
+			BEGIN SELECT RAISE(ABORT, 'boom'); END`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := open(t)
+			if err := s.RecordSession(ctx, "s1", "/x", "p", 10, true); err != nil {
+				t.Fatal(err)
+			}
+			if c.trigger != "" {
+				if _, err := s.db.ExecContext(ctx, c.trigger); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got, err := s.CommitSession(ctx, "s1", 10, []Draft{nd("p", "a"), c.last}); err == nil || got != nil {
+				t.Fatalf("got = %+v, %v; want error", got, err)
+			}
+			if ds, err := s.Drafts(ctx, DraftPending); err != nil || len(ds) != 0 {
+				t.Fatalf("drafts = %+v, %v", ds, err)
+			}
+			if state, size := sessionState(t, s, "s1"); state != SessionPending || size != 0 {
+				t.Fatalf("state = %s %d", state, size)
+			}
+		})
+	}
+}
+
+func TestCommitSessionUnknownSession(t *testing.T) {
+	s := open(t)
+	if _, err := s.CommitSession(ctx, "nope", 1, []Draft{nd("p", "a")}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("err = %v", err)
+	}
+	if ds, err := s.Drafts(ctx, DraftPending); err != nil || len(ds) != 0 {
+		t.Fatalf("drafts = %+v, %v", ds, err)
+	}
+}

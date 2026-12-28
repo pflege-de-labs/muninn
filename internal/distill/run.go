@@ -109,19 +109,12 @@ func Run(ctx context.Context, st *store.Store, o Options) (Report, error) {
 				continue
 			}
 		}
-		for _, d := range drafts {
-			if !o.DryRun {
-				if d, err = st.AddDraft(ctx, d); err != nil {
-					return rep, err
-				}
-			}
-			rep.Drafts = append(rep.Drafts, d)
-		}
 		if !o.DryRun {
-			if err := st.MarkSessionDone(ctx, s.ID, end); err != nil {
+			if drafts, err = st.CommitSession(ctx, s.ID, end, drafts); err != nil {
 				return rep, err
 			}
 		}
+		rep.Drafts = append(rep.Drafts, drafts...)
 		rep.Done = append(rep.Done, s.ID)
 	}
 	return rep, nil
