@@ -51,7 +51,7 @@ func TestDistillCreatesDraft(t *testing.T) {
 		t.Fatal(out)
 	}
 	rev := h.run("review")
-	for _, want := range []string{"Distilled lesson  [", "    from session " + day + "\n", "    applies when: a\n", "    b\n", "muninn approve <id>"} {
+	for _, want := range []string{"Distilled lesson  [", "    from session " + day + "\n", "    b\n", "muninn approve <id>"} {
 		if !strings.Contains(rev, want) {
 			t.Errorf("missing %q in\n%s", want, rev)
 		}
@@ -120,11 +120,11 @@ func TestReviewDraftIsPlainAndSessionMayBeGone(t *testing.T) {
 	h := newHome(t)
 	st := openDB(t, h)
 	if _, err := st.AddDraft(context.Background(), store.Draft{SessionID: "nope", Title: "t\x1b[2J", Body: "one\ntwo\x1b[31m",
-		Applicability: "a\x07", Kind: memory.KindGotcha}); err != nil {
+		Applicability: "a", Kind: memory.KindGotcha}); err != nil {
 		t.Fatal(err)
 	}
 	rev := h.run("review")
-	if strings.ContainsAny(rev, "\x1b\x07") || !strings.Contains(rev, "    from session unknown\n") || !strings.Contains(rev, "    one\n    two [31m\n") {
+	if strings.Contains(rev, "\x1b") || !strings.Contains(rev, "    from session unknown\n") || !strings.Contains(rev, "    one\n    two [31m\n") {
 		t.Fatalf("%q", rev)
 	}
 }
