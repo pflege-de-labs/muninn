@@ -28,11 +28,11 @@ func TestMigrateV2(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v := metaVal(t, s, "schema_version"); v != "2" {
+	if v := metaVal(t, s, "schema_version"); v != "3" {
 		t.Fatalf("schema_version = %s", v)
 	}
 	// Downgrade to a Plan A database, then reopen.
-	for _, q := range []string{`ALTER TABLE memories DROP COLUMN replaces`, `ALTER TABLE memories DROP COLUMN replaced_versions`, `UPDATE meta SET value='1' WHERE key='schema_version'`} {
+	for _, q := range []string{`ALTER TABLE memories DROP COLUMN replaces`, `ALTER TABLE memories DROP COLUMN replaced_versions`, `DROP TABLE sessions`, `DROP TABLE drafts`, `UPDATE meta SET value='1' WHERE key='schema_version'`} {
 		if _, err := s.db.Exec(q); err != nil {
 			t.Fatal(err)
 		}
@@ -42,7 +42,7 @@ func TestMigrateV2(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if v := metaVal(t, s, "schema_version"); v != "2" {
+	if v := metaVal(t, s, "schema_version"); v != "3" {
 		t.Fatalf("schema_version = %s", v)
 	}
 	if _, err := s.List(ctx, ListFilter{}); err != nil {
