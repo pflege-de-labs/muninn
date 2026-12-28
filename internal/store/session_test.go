@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"errors"
 	"path/filepath"
 	"testing"
 	"time"
@@ -171,4 +172,16 @@ func TestMigrationV3(t *testing.T) {
 	}
 	sqlx(t, s, `SELECT id, path, project, first_seen, last_seen, ended_at, distilled_size, state FROM sessions`)
 	sqlx(t, s, `SELECT id, session_id, project, title, body, applicability, kind, tags, created_at, state FROM drafts`)
+}
+
+func TestSession(t *testing.T) {
+	s := open(t)
+	record(t, s, "a", "p", 1, true)
+	got, err := s.Session(ctx, "a")
+	if err != nil || got != pendingSessions(t, s)[0] {
+		t.Fatalf("got %+v %v", got, err)
+	}
+	if _, err := s.Session(ctx, "nope"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing: %v", err)
+	}
 }

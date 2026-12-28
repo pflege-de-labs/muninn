@@ -51,7 +51,8 @@ type CLI struct {
 	Reidentify ReidentifyCmd `cmd:"" help:"Give this database a new machine id (after copying or restoring it)."`
 	Purge      PurgeCmd      `cmd:"" help:"Remove a memory's content from this machine and the remote (irreversible)."`
 	Condense   CondenseCmd   `cmd:"" help:"Archive memories nobody recalled for archive-after."`
-	Review     ReviewCmd     `cmd:"" help:"List merge proposals from condense."`
+	Distill    DistillCmd    `cmd:"" help:"Draft lessons from recorded agent sessions for review."`
+	Review     ReviewCmd     `cmd:"" help:"List proposals from condense and distill."`
 	Approve    ApproveCmd    `cmd:"" help:"Approve a merge proposal and archive the memories it replaces."`
 	Reject     RejectCmd     `cmd:"" help:"Reject a merge proposal; it is not proposed again."`
 	Restore    RestoreCmd    `cmd:"" help:"Bring back an archived memory and never archive it automatically again."`

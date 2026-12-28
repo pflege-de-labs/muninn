@@ -32,9 +32,13 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// testAgent answers a merge of the first two ids of the cluster on stdin.
+// testAgent answers one lesson for distill, else a merge of the first two ids of the cluster on stdin.
 func testAgent() int {
 	in, _ := io.ReadAll(os.Stdin)
+	if os.Getenv("MUNINN_TEST_AGENT") == "distill" {
+		fmt.Print(`{"lessons":[{"title":"Distilled lesson","body":"b","applicability":"a","kind":"gotcha","tags":[]}]}`)
+		return 0
+	}
 	_, js, _ := strings.Cut(string(in), "CLUSTER (JSON):\n")
 	var cl []struct{ ID string }
 	if json.Unmarshal([]byte(js), &cl) != nil || len(cl) < 2 {

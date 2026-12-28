@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"time"
 )
 
@@ -17,6 +19,15 @@ type Session struct {
 	FirstSeen, LastSeen, EndedAt time.Time
 	DistilledSize                int64
 	State                        string
+}
+
+const sessionCols = `id, path, project, first_seen, last_seen, ended_at, distilled_size, state`
+
+func scanSession(r scanner) (x Session, err error) {
+	var first, last, ended int64
+	err = r.Scan(&x.ID, &x.Path, &x.Project, &first, &last, &ended, &x.DistilledSize, &x.State)
+	x.FirstSeen, x.LastSeen, x.EndedAt = unixTime(first), unixTime(last), unixTime(ended)
+	return x, err
 }
 
 // unixTime keeps a stored 0 as the zero time instead of 1970.
@@ -49,23 +60,28 @@ func (s *Store) RecordSession(ctx context.Context, id, path, project string, siz
 
 // PendingSessions lists the sessions that wait for distilling, oldest first.
 func (s *Store) PendingSessions(ctx context.Context) ([]Session, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, path, project, first_seen, last_seen, ended_at, distilled_size, state
-		FROM sessions WHERE state=? ORDER BY first_seen, id`, SessionPending)
+	rows, err := s.db.QueryContext(ctx, `SELECT `+sessionCols+` FROM sessions WHERE state=? ORDER BY first_seen, id`, SessionPending)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var out []Session
 	for rows.Next() {
-		var x Session
-		var first, last, ended int64
-		if err := rows.Scan(&x.ID, &x.Path, &x.Project, &first, &last, &ended, &x.DistilledSize, &x.State); err != nil {
+		x, err := scanSession(rows)
+		if err != nil {
 			return nil, err
 		}
-		x.FirstSeen, x.LastSeen, x.EndedAt = unixTime(first), unixTime(last), unixTime(ended)
 		out = append(out, x)
 	}
 	return out, rows.Err()
+}
+
+func (s *Store) Session(ctx context.Context, id string) (Session, error) {
+	x, err := scanSession(s.db.QueryRowContext(ctx, `SELECT `+sessionCols+` FROM sessions WHERE id=?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return Session{}, ErrNotFound
+	}
+	return x, err
 }
 
 // MarkSessionDone records how far the transcript was distilled.
