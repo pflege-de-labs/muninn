@@ -17,10 +17,10 @@ func TestTopicsPrintsGroup(t *testing.T) {
 	ids := []string{
 		h.addTopic("p1", "podman machine start fails"),
 		h.addTopic("p2", "podman machine start hangs"),
-		h.addTopic("p2", "podman machine start needs init", "--global"),
+		h.addTopic("p2", "podman machine start needs init"),
 	}
 	out := h.run("topics")
-	for _, want := range append(ids, "3 memories, 3 projects, ", "  gotcha  global  podman machine start needs init\n", "  gotcha  p1  podman") {
+	for _, want := range append(ids, "3 memories, 2 projects, ", "  gotcha  p1  podman") {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in:\n%s", want, out)
 		}
@@ -66,8 +66,8 @@ func TestTopicsAllShowsTags(t *testing.T) {
 func TestTopicsPlainTitles(t *testing.T) {
 	h := newHome(t)
 	h.addTopic("p", "podman machine start \x1b[31mfails")
-	h.addTopic("p", "podman machine start hangs")
-	if out := h.run("topics"); strings.Contains(out, "\x1b") || !strings.Contains(out, "[31mfails") {
+	h.addTopic("p", "podman machine start hangs", "--global")
+	if out := h.run("topics"); strings.Contains(out, "\x1b") || !strings.Contains(out, "[31mfails") || !strings.Contains(out, "  gotcha  global  podman machine start hangs\n") {
 		t.Fatalf("got %q", out)
 	}
 }
