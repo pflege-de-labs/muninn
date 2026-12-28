@@ -2,6 +2,7 @@ package memory
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -102,5 +103,22 @@ func TestArchivedJSONOmitsEmpty(t *testing.T) {
 	}
 	if strings.Contains(string(b), "ArchiveReason") || strings.Contains(string(b), "Keep") {
 		t.Fatalf("empty fields leaked: %s", b)
+	}
+}
+
+func TestOKFTags(t *testing.T) {
+	got := OKFTags([]string{"go", "okf:a/b/c", "okf:x/y/z"})
+	if !slices.Equal(got, []string{"okf:a/b/c", "okf:x/y/z"}) {
+		t.Fatal(got)
+	}
+}
+
+func TestHasOKFTag(t *testing.T) {
+	tags := []string{"okf:pflege-de/brain-old/x"}
+	if !HasOKFTag(tags, "") || HasOKFTag(tags, "pflege-de/brain") || !HasOKFTag(tags, "pflege-de/brain-old") {
+		t.Fatal("repo match must be exact on owner/repo")
+	}
+	if HasOKFTag([]string{"go"}, "") {
+		t.Fatal("no okf tag")
 	}
 }

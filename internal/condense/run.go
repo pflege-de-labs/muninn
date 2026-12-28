@@ -55,7 +55,16 @@ func Run(ctx context.Context, st *store.Store, o Options) (Report, error) {
 			}
 			proposed++
 			kind, _ := memory.ParseKind(mg.Kind) // Check validated it
-			n := store.NewMemory{Project: cl[0].Project, Title: mg.Title, Body: mg.Body, Applicability: mg.Applicability, Kind: kind, Tags: mg.Tags, Source: memory.SourceDistilled}
+			// added here because the agent can drop them, which would offer the memory again
+			tags := slices.Clone(mg.Tags)
+			for _, id := range mg.Replaces {
+				for _, t := range memory.OKFTags(byID[id].Tags) {
+					if !slices.Contains(tags, t) {
+						tags = append(tags, t)
+					}
+				}
+			}
+			n := store.NewMemory{Project: cl[0].Project, Title: mg.Title, Body: mg.Body, Applicability: mg.Applicability, Kind: kind, Tags: tags, Source: memory.SourceDistilled}
 			var c memory.Memory
 			if o.DryRun {
 				c = memory.Memory{Project: n.Project, Title: n.Title, Body: n.Body, Applicability: n.Applicability, Kind: n.Kind, Tags: n.Tags, Source: n.Source, Status: memory.StatusCandidate, Replaces: mg.Replaces}

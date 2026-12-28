@@ -4,6 +4,8 @@ package memory
 import (
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 	"unicode/utf8"
 )
@@ -77,6 +79,28 @@ func ParseKind(s string) (Kind, error) {
 		}
 	}
 	return "", fmt.Errorf("invalid kind %q: want one of %v", s, kinds)
+}
+
+// OKFTagPrefix marks a tag that records where a memory was contributed.
+const OKFTagPrefix = "okf:"
+
+func OKFTags(tags []string) []string {
+	var out []string
+	for _, t := range tags {
+		if strings.HasPrefix(t, OKFTagPrefix) {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// HasOKFTag matches repo ("" for any) up to its slash, so "o/brain" does not match "o/brain-old".
+func HasOKFTag(tags []string, repo string) bool {
+	prefix := OKFTagPrefix
+	if repo != "" {
+		prefix += repo + "/"
+	}
+	return slices.ContainsFunc(tags, func(t string) bool { return strings.HasPrefix(t, prefix) })
 }
 
 // Purged returns the content-free tombstone that replaces a purged memory in the op log.

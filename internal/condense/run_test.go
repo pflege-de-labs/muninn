@@ -38,6 +38,27 @@ func TestRunDryRun(t *testing.T) {
 	}
 }
 
+func TestRunKeepsOKFTags(t *testing.T) {
+	for _, dry := range []bool{false, true} {
+		st := open(t)
+		ctx := context.Background()
+		all := podman(t, st, "p")
+		for i, tags := range [][]string{{"okf:o/r/a"}, {"okf:o/r/b", "okf:o/r/a"}} {
+			if _, err := st.Update(ctx, all[i], store.Patch{Tags: &tags}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		rep, err := Run(ctx, st, Options{Agent: agentCmd(t, "merge-first-two"), MaxClusters: 5, DryRun: dry})
+		if err != nil || len(rep.Candidates) != 1 {
+			t.Fatalf("%+v %v", rep, err)
+		}
+		got := rep.Candidates[0].Tags
+		if !slices.Equal(got, []string{"x", "okf:o/r/a", "okf:o/r/b"}) {
+			t.Fatalf("dry=%v: %v", dry, got)
+		}
+	}
+}
+
 func TestRunSkipsBadCluster(t *testing.T) {
 	st := open(t)
 	podman(t, st, "p")
