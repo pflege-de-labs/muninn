@@ -120,6 +120,17 @@ func TestDistillReportsSkipped(t *testing.T) {
 	}
 }
 
+func TestDistillReportsRunning(t *testing.T) {
+	h := newHome(t)
+	openDB(t, h)
+	if _, err := hookRun(t, h, "stop", stopPayload(t, "s1", t.TempDir())); err != nil {
+		t.Fatal(err)
+	}
+	if out := h.run("distill", distillFlag(t)); !strings.Contains(out, "running sessions skipped: 1 (distilled once they end or idle for 30 minutes)") {
+		t.Fatal(out)
+	}
+}
+
 func TestDistillReportsCut(t *testing.T) {
 	h := newHome(t)
 	f, err := os.OpenFile(endedSession(t, h, "s1"), os.O_APPEND|os.O_WRONLY, 0o600)

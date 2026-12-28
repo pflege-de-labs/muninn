@@ -245,7 +245,7 @@ func TestRunSkipsRunningSession(t *testing.T) {
 	seen("idle", 31*time.Minute)
 
 	rep := e.run("none", Options{MaxSessions: 1}) // a running session must not use up the limit
-	if st, _ := e.state("running"); st != store.SessionPending || !slices.Equal(rep.Done, []string{"idle"}) {
+	if st, _ := e.state("running"); st != store.SessionPending || !slices.Equal(rep.Done, []string{"idle"}) || rep.Running != 1 {
 		t.Fatalf("state = %s, report = %+v", st, rep)
 	}
 	e.record("running", p, int64(len(session)), true)
@@ -262,7 +262,7 @@ func TestRunSkipsResumedSession(t *testing.T) {
 		now.Add(-time.Hour).UnixNano(), now.Add(-time.Minute).UnixNano()); err != nil {
 		t.Fatal(err)
 	}
-	if rep := e.run("none", Options{}); len(rep.Done) != 0 {
+	if rep := e.run("none", Options{}); len(rep.Done) != 0 || rep.Running != 1 {
 		t.Fatalf("report = %+v", rep)
 	}
 }

@@ -43,6 +43,7 @@ type Report struct {
 	Drafts          []store.Draft
 	Done, Lost, Cut []string
 	Skipped         []error
+	Running         int
 }
 
 type knownLesson struct {
@@ -67,6 +68,7 @@ func Run(ctx context.Context, st *store.Store, o Options) (Report, error) {
 		}
 		// a resumed session keeps its old end time
 		if time.Since(s.LastSeen) < runningGuard && (s.EndedAt.IsZero() || s.LastSeen.After(s.EndedAt)) {
+			rep.Running++
 			continue
 		}
 		readStart := time.Now()
