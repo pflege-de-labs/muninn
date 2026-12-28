@@ -83,11 +83,20 @@ func Ask(ctx context.Context, command string, cluster []memory.Memory) (Proposal
 	if err != nil {
 		return Proposal{}, err
 	}
+	var p Proposal
+	if err := Call(ctx, command, prompt+string(js), &p); err != nil {
+		return Proposal{}, err
+	}
+	return p, nil
+}
+
+// Call pipes input to the agent command and strictly decodes the JSON object in its answer into v.
+func Call(ctx context.Context, command, input string, v any) error {
 	ctx, cancel := context.WithTimeout(ctx, agentTimeout)
 	defer cancel()
 	// #nosec G204 -- running the user's configured condense-agent is the feature
 	cmd := exec.CommandContext(ctx, "sh", "-c", command)
-	cmd.Stdin = strings.NewReader(prompt + string(js))
+	cmd.Stdin = strings.NewReader(input)
 	// keep the agent out of the user's project setup and muninn's own hooks and MCP server
 	cmd.Dir = os.TempDir()
 	cmd.Env = append(os.Environ(), "MUNINN_CONDENSE_AGENT=1")
@@ -109,23 +118,22 @@ func Ask(ctx context.Context, command string, cluster []memory.Memory) (Proposal
 			}
 			return r
 		}, string(msg))
-		return Proposal{}, fmt.Errorf("condense-agent: %w: %s", err, strings.TrimSpace(clean))
+		return fmt.Errorf("condense-agent: %w: %s", err, strings.TrimSpace(clean))
 	}
 	if stdout.overflow {
-		return Proposal{}, fmt.Errorf("condense-agent: answer exceeds %d bytes", maxStdout)
+		return fmt.Errorf("condense-agent: answer exceeds %d bytes", maxStdout)
 	}
 	out := stdout.buf.Bytes()
 	start, end := bytes.IndexByte(out, '{'), bytes.LastIndexByte(out, '}')
 	if start < 0 || end < start {
-		return Proposal{}, errors.New("condense-agent: no JSON object in answer")
+		return errors.New("condense-agent: no JSON object in answer")
 	}
 	dec := json.NewDecoder(bytes.NewReader(out[start : end+1]))
 	dec.DisallowUnknownFields()
-	var p Proposal
-	if err := dec.Decode(&p); err != nil {
-		return Proposal{}, fmt.Errorf("condense-agent: bad answer: %w", err)
+	if err := dec.Decode(v); err != nil {
+		return fmt.Errorf("condense-agent: bad answer: %w", err)
 	}
-	return p, nil
+	return nil
 }
 
 // Check rejects any proposal that is not safe to store as candidates.
