@@ -27,6 +27,9 @@ func (c *TopicsCmd) Run(g *Globals, r *rt) error {
 	if err != nil {
 		return err
 	}
+	if g.JSON {
+		return g.printJSON(r, map[string]any{"topics": topics.Topics(groups)})
+	}
 	if len(groups) == 0 {
 		fmt.Fprintln(r.out, "no topics: no two memories share enough words")
 		return nil

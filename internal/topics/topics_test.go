@@ -162,3 +162,14 @@ func TestCheckRepo(t *testing.T) {
 		}
 	}
 }
+
+func TestTopics(t *testing.T) {
+	if got := Topics(nil); got == nil || len(got) != 0 {
+		t.Fatalf("got %#v", got)
+	}
+	g := Group{Label: "l", Projects: 1, Memories: []memory.Memory{{ID: "a", Title: "t", Kind: memory.KindGotcha, Project: "p"}}}
+	got := Topics([]Group{g})[0]
+	if got.Count != 1 || got.Memories[0].ID != "a" || got.Memories[0].Kind != "gotcha" || got.Memories[0].Tags == nil {
+		t.Fatalf("got %+v", got)
+	}
+}

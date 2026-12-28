@@ -34,6 +34,37 @@ type Group struct {
 	From, To time.Time
 }
 
+// Topic is the JSON form of a Group, shared by the CLI and the MCP tool.
+type Topic struct {
+	Label    string        `json:"label"`
+	Count    int           `json:"count"`
+	Projects int           `json:"projects"`
+	From     time.Time     `json:"from"`
+	To       time.Time     `json:"to"`
+	Memories []TopicMemory `json:"memories"`
+}
+
+type TopicMemory struct {
+	ID      string   `json:"id"`
+	Title   string   `json:"title"`
+	Kind    string   `json:"kind"`
+	Project string   `json:"project"`
+	Tags    []string `json:"tags"`
+}
+
+// Topics never returns nil slices, so JSON shows [] and not null.
+func Topics(groups []Group) []Topic {
+	out := make([]Topic, len(groups))
+	for i, g := range groups {
+		ms := make([]TopicMemory, len(g.Memories))
+		for j, m := range g.Memories {
+			ms[j] = TopicMemory{ID: m.ID, Title: m.Title, Kind: string(m.Kind), Project: m.Project, Tags: append([]string{}, m.Tags...)}
+		}
+		out[i] = Topic{Label: g.Label, Count: len(ms), Projects: g.Projects, From: g.From, To: g.To, Memories: ms}
+	}
+	return out
+}
+
 // CheckRepo rejects a malformed filter, which would otherwise silently hide nothing.
 func CheckRepo(repo string) error {
 	owner, name, ok := strings.Cut(repo, "/")

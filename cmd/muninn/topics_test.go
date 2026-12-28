@@ -1,9 +1,12 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/pflege-de-labs/muninn/internal/topics"
 )
 
 func (h *home) addTopic(project, title string, extra ...string) string {
@@ -69,5 +72,43 @@ func TestTopicsPlainTitles(t *testing.T) {
 	h.addTopic("p", "podman machine start hangs", "--global")
 	if out := h.run("topics"); strings.Contains(out, "\x1b") || !strings.Contains(out, "[31mfails") || !strings.Contains(out, "  gotcha  global  podman machine start hangs\n") {
 		t.Fatalf("got %q", out)
+	}
+}
+
+func TestTopicsJSON(t *testing.T) {
+	h := newHome(t)
+	if out := h.run("--json", "topics"); out != "{\n  \"topics\": []\n}\n" {
+		t.Fatalf("empty: %q", out)
+	}
+	h.addTopic("p1", "podman machine start fails")
+	id := h.addTopic("p2", "podman machine start hangs")
+	var got struct{ Topics []topics.Topic }
+	out := h.run("--json", "topics")
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Topics) != 1 || got.Topics[0].Count != 2 || got.Topics[0].Projects != 2 || got.Topics[0].Memories[1].ID != id || !strings.Contains(out, `"from": "`) {
+		t.Fatalf("got %s", out)
+	}
+}
+
+func TestTopicsRepoFilter(t *testing.T) {
+	h := newHome(t)
+	hidden := h.addTopic("p", "podman machine start fails", "--tag", "okf:o/r/c")
+	kept := h.addTopic("p", "podman machine start hangs", "--tag", "okf:o/r-old/c")
+	h.addTopic("p", "podman machine start needs init")
+	if out := h.run("topics", "--repo", "o/r"); strings.Contains(out, hidden) || !strings.Contains(out, kept) {
+		t.Fatalf("got:\n%s", out)
+	}
+}
+
+func TestTopicsLimit(t *testing.T) {
+	h := newHome(t)
+	for _, w := range []string{"alpha anchor", "bravo bridge"} {
+		h.addTopic("p", w+" red")
+		h.addTopic("p", w+" tan")
+	}
+	if out := h.run("topics", "--limit", "1"); strings.Count(out, " memories, ") != 1 {
+		t.Fatalf("got:\n%s", out)
 	}
 }
