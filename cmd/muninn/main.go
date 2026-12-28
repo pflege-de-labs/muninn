@@ -55,6 +55,7 @@ type CLI struct {
 	Review     ReviewCmd     `cmd:"" help:"List proposals from condense and distill."`
 	Approve    ApproveCmd    `cmd:"" help:"Approve a proposal (merge or draft)."`
 	Reject     RejectCmd     `cmd:"" help:"Reject a proposal (merge or draft)."`
+	Topics     TopicsCmd     `cmd:"" help:"Rank groups of related memories to offer to an OKF bundle."`
 	Restore    RestoreCmd    `cmd:"" help:"Bring back an archived memory and never archive it automatically again."`
 	Hook       HookCmd       `cmd:"" help:"Agent harness hooks (read hook JSON on stdin)."`
 	Man        ManCmd        `cmd:"" help:"Print the man page."`

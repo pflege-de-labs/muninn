@@ -154,3 +154,11 @@ func TestLabelSkipsOKFTags(t *testing.T) {
 		t.Fatalf("got %+v", g)
 	}
 }
+
+func TestCheckRepo(t *testing.T) {
+	for repo, ok := range map[string]bool{"": true, "o/r": true, "brain": false, "/x": false, "x/": false, "a/b/c": false} {
+		if err := CheckRepo(repo); (err == nil) != ok {
+			t.Errorf("%q: %v", repo, err)
+		}
+	}
+}

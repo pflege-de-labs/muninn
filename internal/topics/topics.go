@@ -4,6 +4,7 @@ package topics
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -31,6 +32,15 @@ type Group struct {
 	Memories []memory.Memory
 	Projects int
 	From, To time.Time
+}
+
+// CheckRepo rejects a malformed filter, which would otherwise silently hide nothing.
+func CheckRepo(repo string) error {
+	owner, name, ok := strings.Cut(repo, "/")
+	if repo == "" || ok && owner != "" && name != "" && !strings.Contains(name, "/") {
+		return nil
+	}
+	return fmt.Errorf("invalid repo %q: want <owner>/<repo>", repo)
 }
 
 // Groups ranks topics by memory count, then projects, then time span.
