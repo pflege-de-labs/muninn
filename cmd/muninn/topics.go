@@ -11,7 +11,7 @@ import (
 type TopicsCmd struct {
 	Limit int    `default:"20" help:"Max groups."`
 	All   bool   `help:"Include memories already contributed, and show their okf tags."`
-	Repo  string `help:"Only leave out memories contributed to <owner>/<repo>."`
+	Repo  string `help:"Only leave out memories contributed to <owner>/<repo>. No effect with --all."`
 }
 
 func (c *TopicsCmd) Run(g *Globals, r *rt) error {
@@ -31,7 +31,7 @@ func (c *TopicsCmd) Run(g *Globals, r *rt) error {
 		return g.printJSON(r, map[string]any{"topics": topics.Topics(groups)})
 	}
 	if len(groups) == 0 {
-		fmt.Fprintln(r.out, "no topics: no two memories share enough words")
+		fmt.Fprintln(r.out, "no topics: no two visible memories share enough words (offered memories are hidden, see --all)")
 		return nil
 	}
 	for _, gr := range groups {

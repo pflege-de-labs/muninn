@@ -83,8 +83,12 @@ func Groups(ctx context.Context, st *store.Store, o Options) ([]Group, error) {
 	slices.SortFunc(all, func(a, b memory.Memory) int {
 		return cmp.Or(a.CreatedAt.Compare(b.CreatedAt), strings.Compare(a.ID, b.ID))
 	})
-	// seeded with the hidden memories so they are neither seeds nor members
-	skip := map[string]bool{}
+	// tagging a member of a pending merge would make Approve refuse it for good
+	skip, err := st.PendingReplaced(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// hidden memories are neither seeds nor members
 	for _, m := range all {
 		if !o.All && memory.HasOKFTag(m.Tags, o.Repo) {
 			skip[m.ID] = true
@@ -139,7 +143,7 @@ func group(ms []memory.Memory) Group {
 	return g
 }
 
-// label is the three most frequent title and tag words.
+// label joins with "-" because Claude Code splits prompt arguments at spaces.
 func label(ms []memory.Memory) string {
 	count := map[string]int{}
 	for _, m := range ms {
@@ -165,5 +169,5 @@ func label(ms []memory.Memory) string {
 	slices.SortFunc(words, func(a, b string) int {
 		return cmp.Or(cmp.Compare(count[b], count[a]), strings.Compare(a, b))
 	})
-	return strings.Join(words[:min(len(words), 3)], " ")
+	return strings.Join(words[:min(len(words), 3)], "-")
 }

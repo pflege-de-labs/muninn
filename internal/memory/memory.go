@@ -94,13 +94,16 @@ func OKFTags(tags []string) []string {
 	return out
 }
 
-// HasOKFTag matches repo ("" for any) up to its slash, so "o/brain" does not match "o/brain-old".
+// HasOKFTag ignores repo case like GitHub and matches up to the slash, so "o/brain" skips "o/brain-old".
 func HasOKFTag(tags []string, repo string) bool {
-	prefix := OKFTagPrefix
+	prefix := ""
 	if repo != "" {
-		prefix += repo + "/"
+		prefix = strings.ToLower(repo) + "/"
 	}
-	return slices.ContainsFunc(tags, func(t string) bool { return strings.HasPrefix(t, prefix) })
+	return slices.ContainsFunc(tags, func(t string) bool {
+		rest, ok := strings.CutPrefix(t, OKFTagPrefix)
+		return ok && strings.HasPrefix(strings.ToLower(rest), prefix)
+	})
 }
 
 // Purged returns the content-free tombstone that replaces a purged memory in the op log.

@@ -193,6 +193,10 @@ func TestConflictCopyReadOnly(t *testing.T) {
 	if !strings.Contains(Instructions, "open_conflicts") {
 		t.Fatal("instructions miss conflict guidance")
 	}
+	// MCP prompts are user-started, so the model must ask
+	if !strings.Contains(Instructions, "ask the user to run the okf_contribute prompt") {
+		t.Fatal("instructions tell the model to start the prompt itself")
+	}
 }
 
 func TestSearchAndGetRecord(t *testing.T) {

@@ -190,7 +190,7 @@ func New(st *store.Store, project, version string) *mcp.Server {
 		})
 
 	s.AddPrompt(&mcp.Prompt{Name: "okf_contribute", Description: "Offer memories to an OKF bundle repository as a pull request.",
-		Arguments: []*mcp.PromptArgument{{Name: "memories", Description: "memory ids or a topic label"}}}, contribute)
+		Arguments: []*mcp.PromptArgument{{Name: "memories", Description: "memory ids separated by commas without spaces, or one topic label"}}}, contribute)
 	return s
 }
 

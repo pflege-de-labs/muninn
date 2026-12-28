@@ -114,6 +114,10 @@ func TestOKFTags(t *testing.T) {
 }
 
 func TestHasOKFTag(t *testing.T) {
+	// GitHub owner and repo names are case-insensitive
+	if !HasOKFTag([]string{"okf:Pflege-DE/Brain/c"}, "pflege-de/brain") || !HasOKFTag([]string{"okf:o/r/c"}, "O/R") {
+		t.Error("repo match must ignore case")
+	}
 	tags := []string{"okf:pflege-de/brain-old/x"}
 	if !HasOKFTag(tags, "") || HasOKFTag(tags, "pflege-de/brain") || !HasOKFTag(tags, "pflege-de/brain-old") {
 		t.Fatal("repo match must be exact on owner/repo")

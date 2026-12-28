@@ -34,7 +34,7 @@ func TestTopicsNone(t *testing.T) {
 	h := newHome(t)
 	h.addTopic("p", "terraform ruleset drift")
 	h.addTopic("p", "podman machine hangs")
-	if out := h.run("topics"); out != "no topics: no two memories share enough words\n" {
+	if out := h.run("topics"); out != "no topics: no two visible memories share enough words (offered memories are hidden, see --all)\n" {
 		t.Fatalf("got %q", out)
 	}
 }

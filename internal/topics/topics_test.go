@@ -58,7 +58,7 @@ func TestGroupsAcrossProjects(t *testing.T) {
 	if len(g) != 1 || len(g[0].Memories) != 3 || g[0].Projects != 3 {
 		t.Fatalf("got %+v", g)
 	}
-	if g[0].Label != "custom manager renovate" {
+	if g[0].Label != "custom-manager-renovate" {
 		t.Fatalf("label %q", g[0].Label)
 	}
 	if g[0].From != g[0].Memories[0].CreatedAt || g[0].To != g[0].Memories[2].CreatedAt {
@@ -78,7 +78,7 @@ func TestGroupsRanking(t *testing.T) {
 	add(t, st, "q", "cargo castle sea")
 	var got []string
 	for _, g := range groups(t, st, Options{}) {
-		got = append(got, strings.Fields(g.Label)[0])
+		got = append(got, strings.Split(g.Label, "-")[0])
 	}
 	if strings.Join(got, " ") != "cargo alpha bravo" {
 		t.Fatalf("order %v", got)
@@ -110,12 +110,46 @@ func TestGroupsOnlyApproved(t *testing.T) {
 	if _, err := st.Archive(ctx, c, "old"); err != nil {
 		t.Fatal(err)
 	}
+	d := add(t, st, "p", "podman machine start stalls")
+	e := add(t, st, "p", "podman machine start loops")
 	if _, err := st.CreateCandidate(ctx, newMemory("p", "podman machine start merged"), []string{a, b}); err != nil {
 		t.Fatal(err)
 	}
-	g := groups(t, st, Options{})
-	if len(g) != 1 || len(g[0].Memories) != 2 || g[0].Memories[0].ID != a || g[0].Memories[1].ID != b {
-		t.Fatalf("got %+v, want %s %s", g, a, b)
+	// pending merge members stay out, even with All: a tag on them would make Approve refuse
+	for _, o := range []Options{{}, {All: true}} {
+		g := groups(t, st, o)
+		if len(g) != 1 || len(g[0].Memories) != 2 || g[0].Memories[0].ID != d || g[0].Memories[1].ID != e {
+			t.Fatalf("%+v: got %+v, want %s %s", o, g, d, e)
+		}
+	}
+}
+
+func TestGroupsSkipConflictCopies(t *testing.T) {
+	st := open(t)
+	ctx := context.Background()
+	a := add(t, st, "p", "podman machine start fails")
+	add(t, st, "p", "podman machine start hangs")
+	m, err := st.Get(ctx, a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// a newer remote snapshot turns the local row into a conflict copy
+	m.Version, m.UpdatedBy, m.BaseVersion, m.Title = m.Version+1, "other", 0, "podman machine start remote"
+	if _, err := st.ApplyRemote(ctx, "other", 1, []store.Op{{Seq: 1, Memory: m}}); err != nil {
+		t.Fatal(err)
+	}
+	cs, err := st.List(ctx, store.ListFilter{Conflicts: true})
+	if err != nil || len(cs) != 1 {
+		t.Fatalf("copies %+v %v", cs, err)
+	}
+	g := groups(t, st, Options{All: true})
+	if len(g) != 1 || len(g[0].Memories) != 2 {
+		t.Fatalf("got %+v", g)
+	}
+	for _, got := range g[0].Memories {
+		if got.ID == cs[0].ID {
+			t.Fatalf("conflict copy grouped: %+v", got)
+		}
 	}
 }
 
@@ -150,7 +184,7 @@ func TestLabelSkipsOKFTags(t *testing.T) {
 	add(t, st, "p", "podman machine fails", tag)
 	add(t, st, "p", "podman machine hangs", tag)
 	g := groups(t, st, Options{All: true})
-	if len(g) != 1 || g[0].Label != "machine podman fails" {
+	if len(g) != 1 || g[0].Label != "machine-podman-fails" {
 		t.Fatalf("got %+v", g)
 	}
 }
