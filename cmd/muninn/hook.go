@@ -219,7 +219,7 @@ func (c *HookStopCmd) run(g *Globals, r *rt) error {
 		return err
 	}
 	_ = failOpen(r, recordSession(g, r, p, false)) // a failed record must not drop the reminder
-	if p.StopHookActive {
+	if p.StopHookActive || p.TranscriptPath == "" {
 		return nil
 	}
 	edited, failed, saved, err := lastTurn(p.TranscriptPath)

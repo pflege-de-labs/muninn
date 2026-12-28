@@ -335,8 +335,11 @@ func TestHookRecordSkipsMissingIDs(t *testing.T) {
 	if err != nil || errOut != "" || !strings.Contains(out, `"block"`) {
 		t.Fatalf("out=%q stderr=%q err=%v", out, errOut, err)
 	}
-	if _, err := hookRun(t, h, "session-end", map[string]string{"session_id": "s1"}); err != nil {
-		t.Fatal(err)
+	for _, sub := range []string{"stop", "session-end"} {
+		out, errOut, err := runIO([]string{"hook", sub}, h.env, strings.NewReader(`{"session_id":"s1"}`))
+		if err != nil || out != "" || errOut != "" {
+			t.Fatalf("%s: out=%q stderr=%q err=%v", sub, out, errOut, err)
+		}
 	}
 	if s := pendingSessions(t, st); len(s) != 0 {
 		t.Fatalf("%+v", s)
