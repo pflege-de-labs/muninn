@@ -2,6 +2,7 @@
 
 * Status: accepted
 * Date: 2026-12-08
+* Amended by: ADR 0008 (hooks write the local sessions table)
 
 ## Context and Problem Statement
 

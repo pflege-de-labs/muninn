@@ -78,7 +78,8 @@ Claude Code, `~/.claude/settings.json`:
 {
   "hooks": {
     "SessionStart": [{"hooks": [{"type": "command", "command": "muninn hook session-start", "timeout": 10}]}],
-    "Stop": [{"hooks": [{"type": "command", "command": "muninn hook stop", "timeout": 10}]}]
+    "Stop": [{"hooks": [{"type": "command", "command": "muninn hook stop", "timeout": 10}]}],
+    "SessionEnd": [{"hooks": [{"type": "command", "command": "muninn hook session-end", "timeout": 10}]}]
   }
 }
 ```
@@ -87,9 +88,15 @@ Codex: add a `SessionStart` hook running `muninn hook session-start` to `~/.code
 (the stop reminder reads Claude Code transcripts only). Based on the Codex hooks docs; not yet
 tested with Codex.
 
-Both hooks read the local database only and never fail the session. Memories pulled by
+The `stop` and `session-end` hooks also record the session for `muninn distill` (see
+Distilling sessions). Claude Code gives SessionEnd hooks little time. The Stop hook also
+records each session, so a session-end that does not run only leaves the session without
+its end time.
+
+The hooks use the local database only and never fail the session. Memories pulled by
 `muninn mcp`'s startup sync show up from the next session. Each stop reminder costs one
-extra agent turn; drop the Stop hook if that is too much.
+extra agent turn. If that is too much, drop the Stop hook. Without it, only SessionEnd
+records sessions for distilling, so some sessions can be missed.
 
 ## CLI
 
@@ -102,8 +109,9 @@ extra agent turn; drop the Stop hook if that is too much.
 | `muninn purge <id>... [--yes]` | Remove a memory's content here and on the remote (irreversible) |
 | `muninn sync` | Pull then push |
 | `muninn condense [--dry-run] [--max-clusters]` | Sync, archive memories nobody recalled for `archive-after`, propose merges with the `condense-agent`, then sync again |
-| `muninn review` | List merge proposals with the memories each one replaces |
-| `muninn approve <id>` / `reject <id>` | Accept a proposal and archive what it replaces, or reject it for good |
+| `muninn distill [--dry-run] [--max-sessions]` | Draft lessons from recorded sessions with the `condense-agent` (see Distilling sessions) |
+| `muninn review` | List proposals: merges with the memories they replace, and drafts from sessions |
+| `muninn approve <id>` / `reject <id>` | Accept or reject a proposal. An approved merge also archives what it replaces |
 | `muninn restore <id>` | Bring an archived memory back and keep it |
 | `muninn resolve <copy-id>` | Accept a conflict copy |
 | `muninn reidentify` | New machine id after copying or restoring the database |
@@ -126,7 +134,8 @@ s3:
   profile: ""
 sync-interval: 5m                 # background sync in `muninn mcp`
 archive-after: 4320h              # `muninn condense` archives memories not recalled for this long
-condense-agent: ""                # command that merges similar memories (see Condensing); omit = no merging
+condense-agent: ""                # agent command for merging (see Condensing) and distilling
+transcript-days: 30               # set to the cleanupPeriodDays of Claude Code
 ```
 
 Files: `age.key` (0600) in the config dir; `muninn.db` and `sync.lock` in
@@ -224,6 +233,48 @@ These flags turn off tools, MCP servers, hooks and other customizations, because
 Warning: `claude -p` sends the plaintext of your memories to the Anthropic API. A local model keeps them on the machine. Muninn sends memories wherever the agent command sends them. Choose the command with this in mind.
 
 `muninn purge` refuses a memory that a synopsis replaces, until you purge the synopsis in the same call. A synopsis is a proposal, an approved merge or a rejected proposal. See [ADR 0007](docs/adr/0007-condense-agent-as-external-command.md).
+
+## Distilling sessions
+
+An agent can ignore the stop reminder. `muninn distill` reads the recorded sessions later
+and drafts lessons from them. It needs the hooks above and the `condense-agent` (see
+Condensing).
+
+```sh
+muninn distill                  # draft lessons from up to 10 sessions, oldest first
+muninn distill --dry-run        # print the drafts and save nothing
+muninn review                   # drafts, each with session date, applicability, tags and body
+muninn approve <id>             # save the draft as a normal memory, which syncs
+muninn reject <id>              # keep title and applicability, delete the body
+```
+
+`--max-sessions` changes the limit of 10. Distill skips a session that was active
+in the last 30 minutes and has not ended since that activity. A resumed session sends only its new part.
+
+For each session, the agent gets this text:
+
+- your prompts and the replies of the assistant
+- each tool call as its name and the first 200 characters of its input
+- the first 2 KiB of each failed tool result
+- each `memory_save` and `memory_update` call in full
+
+It also gets title and applicability of the known lessons for the project and global
+scope. These are approved memories, pending drafts and rejected drafts. Successful tool
+results are not sent. The limit per session is 200 KiB. A longer session keeps the first
+prompt and the newest part.
+
+Warning: the agent command receives plaintext session text. With `claude -p`, it goes to
+the Anthropic API. A transcript can hold secrets that you typed or that a tool printed.
+A short tool call summary can hold part of a file. `--dry-run` also sends the text.
+
+Drafts stay on this machine and never sync. Only an approved draft becomes a memory that syncs. Distill itself does
+not sync. Muninn tells the agent about rejected drafts, so that it can skip the same lesson.
+
+The session-start hook reports the sessions that wait, counted over all projects. Claude
+Code deletes transcripts after `cleanupPeriodDays`, and muninn keeps only their path. Set
+`transcript-days` to the same number (default 30). In the last 7 days, the hook also says
+how many days the oldest session has left. See
+[ADR 0008](docs/adr/0008-hooks-record-sessions-for-distilling.md).
 
 ## Security and known limits
 

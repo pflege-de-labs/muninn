@@ -2,12 +2,6 @@
 
 Not in v1. Ordered by expected value.
 
-## Session recording and distilling
-
-Record agent sessions locally (harness hooks) and distill lessons from them, filed as
-`status=candidate`, `source=distilled` memories for human review. Schema already
-reserves these values; search only returns `approved`.
-
 ## Recurring topics and OKF bundles for org reuse
 
 Builds on `muninn condense`, which already groups similar memories. Lessons that recur across projects and people are

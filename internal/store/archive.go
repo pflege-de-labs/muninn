@@ -36,6 +36,21 @@ var migrations = []func(ctx context.Context, tx *sql.Tx, now time.Time) error{
 		}
 		return nil
 	},
+	func(ctx context.Context, tx *sql.Tx, _ time.Time) error {
+		for _, q := range []string{
+			`CREATE TABLE sessions (id TEXT PRIMARY KEY, path TEXT NOT NULL, project TEXT NOT NULL DEFAULT '',
+				first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL, ended_at INTEGER NOT NULL DEFAULT 0,
+				distilled_size INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL DEFAULT 'pending')`,
+			`CREATE TABLE drafts (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, project TEXT NOT NULL DEFAULT '',
+				title TEXT NOT NULL, body TEXT NOT NULL, applicability TEXT NOT NULL, kind TEXT NOT NULL,
+				tags TEXT NOT NULL DEFAULT '[]', created_at INTEGER NOT NULL, state TEXT NOT NULL DEFAULT 'pending')`,
+		} {
+			if _, err := tx.ExecContext(ctx, q); err != nil {
+				return err
+			}
+		}
+		return nil
+	},
 }
 
 func migrate(ctx context.Context, tx *sql.Tx, now time.Time) error {

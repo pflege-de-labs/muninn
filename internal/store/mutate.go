@@ -146,7 +146,18 @@ func logTx(ctx context.Context, tx *sql.Tx, m memory.Memory, op string) error {
 	return err
 }
 
-func (s *Store) Create(ctx context.Context, n NewMemory) (memory.Memory, error) {
+func (s *Store) Create(ctx context.Context, n NewMemory) (m memory.Memory, err error) {
+	err = s.withTx(ctx, func(tx *sql.Tx) (err error) {
+		m, err = s.createTx(ctx, tx, n)
+		return err
+	})
+	if err != nil {
+		return memory.Memory{}, err
+	}
+	return m, nil
+}
+
+func (s *Store) createTx(ctx context.Context, tx *sql.Tx, n NewMemory) (memory.Memory, error) {
 	id, err := uuid.NewV7()
 	if err != nil {
 		return memory.Memory{}, err
@@ -159,11 +170,7 @@ func (s *Store) Create(ctx context.Context, n NewMemory) (memory.Memory, error) 
 	if err := m.Validate(); err != nil {
 		return memory.Memory{}, err
 	}
-	err = s.withTx(ctx, func(tx *sql.Tx) (err error) {
-		m, err = s.putTx(ctx, tx, m, "create")
-		return err
-	})
-	return m, err
+	return s.putTx(ctx, tx, m, "create")
 }
 
 func (s *Store) updateTx(ctx context.Context, tx *sql.Tx, id string, p Patch) (memory.Memory, error) {
