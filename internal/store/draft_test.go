@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/pflege-de-labs/muninn/internal/memory"
 )
@@ -190,7 +191,7 @@ func TestCommitSession(t *testing.T) {
 	if err := s.RecordSession(ctx, "s1", "/x", "p", 10, true); err != nil {
 		t.Fatal(err)
 	}
-	got, err := s.CommitSession(ctx, "s1", 10, []Draft{nd("p", "a"), nd("", "b")})
+	got, err := s.CommitSession(ctx, "s1", 0, time.Now(), 10, []Draft{nd("p", "a"), nd("", "b")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,7 +227,7 @@ func TestCommitSessionIsAllOrNothing(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if got, err := s.CommitSession(ctx, "s1", 10, []Draft{nd("p", "a"), c.last}); err == nil || got != nil {
+			if got, err := s.CommitSession(ctx, "s1", 0, time.Now(), 10, []Draft{nd("p", "a"), c.last}); err == nil || got != nil {
 				t.Fatalf("got = %+v, %v; want error", got, err)
 			}
 			if ds, err := s.Drafts(ctx, DraftPending); err != nil || len(ds) != 0 {
@@ -241,10 +242,38 @@ func TestCommitSessionIsAllOrNothing(t *testing.T) {
 
 func TestCommitSessionUnknownSession(t *testing.T) {
 	s := open(t)
-	if _, err := s.CommitSession(ctx, "nope", 1, []Draft{nd("p", "a")}); !errors.Is(err, ErrNotFound) {
+	if _, err := s.CommitSession(ctx, "nope", 0, time.Now(), 1, []Draft{nd("p", "a")}); !errors.Is(err, ErrSessionChanged) {
 		t.Fatalf("err = %v", err)
 	}
 	if ds, err := s.Drafts(ctx, DraftPending); err != nil || len(ds) != 0 {
 		t.Fatalf("drafts = %+v, %v", ds, err)
+	}
+}
+
+func TestCommitSessionTwiceStoresOnce(t *testing.T) {
+	s := open(t)
+	record(t, s, "s1", "p", 10, true)
+	start := time.Now()
+	if _, err := s.CommitSession(ctx, "s1", 0, start, 10, []Draft{nd("p", "a")}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.CommitSession(ctx, "s1", 0, start, 10, []Draft{nd("p", "b")}); !errors.Is(err, ErrSessionChanged) || got != nil {
+		t.Fatalf("second commit = %+v, %v", got, err)
+	}
+	if ds, err := s.Drafts(ctx, DraftPending); err != nil || len(ds) != 1 {
+		t.Fatalf("drafts = %+v, %v", ds, err)
+	}
+}
+
+func TestCommitSessionGrownStaysPending(t *testing.T) {
+	s := open(t)
+	start := time.Now()
+	clockAt(s, start.Add(time.Second)) // the hook records after reading started
+	record(t, s, "s1", "p", 20, false)
+	if _, err := s.CommitSession(ctx, "s1", 0, start, 10, []Draft{nd("p", "a")}); err != nil {
+		t.Fatal(err)
+	}
+	if state, size := sessionState(t, s, "s1"); state != SessionPending || size != 10 {
+		t.Fatalf("state = %s %d", state, size)
 	}
 }

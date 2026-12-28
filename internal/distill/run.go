@@ -65,9 +65,11 @@ func Run(ctx context.Context, st *store.Store, o Options) (Report, error) {
 		if processed == o.MaxSessions {
 			break
 		}
-		if s.EndedAt.IsZero() && time.Since(s.LastSeen) < runningGuard {
+		// a resumed session keeps its old end time
+		if time.Since(s.LastSeen) < runningGuard && (s.EndedAt.IsZero() || s.LastSeen.After(s.EndedAt)) {
 			continue
 		}
+		readStart := time.Now()
 		chunk, end, err := readNew(s.Path, s.DistilledSize)
 		if errors.Is(err, fs.ErrNotExist) {
 			processed++
@@ -110,7 +112,12 @@ func Run(ctx context.Context, st *store.Store, o Options) (Report, error) {
 			}
 		}
 		if !o.DryRun {
-			if drafts, err = st.CommitSession(ctx, s.ID, end, drafts); err != nil {
+			drafts, err = st.CommitSession(ctx, s.ID, s.DistilledSize, readStart, end, drafts)
+			if errors.Is(err, store.ErrSessionChanged) {
+				rep.Skipped = append(rep.Skipped, fmt.Errorf("session %s: %w", s.ID, err))
+				continue
+			}
+			if err != nil {
 				return rep, err
 			}
 		}

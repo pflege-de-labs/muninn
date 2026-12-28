@@ -28,7 +28,7 @@ type Globals struct {
 	S3             remote.S3Config  `embed:"" prefix:"s3-"`
 	SyncInterval   time.Duration    `default:"5m" help:"Background sync interval in mcp."`
 	ArchiveAfter   time.Duration    `default:"4320h" help:"Archive memories not recalled for this long (muninn condense)."`
-	CondenseAgent  string           `help:"Command that condenses memories (stdin: prompt and JSON, stdout: JSON). Sends memories wherever that command sends them."`
+	CondenseAgent  string           `help:"Command for muninn condense and distill (stdin: prompt and data, stdout: JSON). Sends memories and session text wherever that command sends them."`
 	TranscriptDays int              `default:"30" help:"Days until Claude Code deletes a transcript (its cleanupPeriodDays)."`
 	DataDir        string           `default:"${data_dir}" hidden:""`
 	KeyFile        string           `default:"${key_file}" hidden:""`
@@ -53,8 +53,8 @@ type CLI struct {
 	Condense   CondenseCmd   `cmd:"" help:"Archive memories nobody recalled for archive-after."`
 	Distill    DistillCmd    `cmd:"" help:"Draft lessons from recorded agent sessions for review."`
 	Review     ReviewCmd     `cmd:"" help:"List proposals from condense and distill."`
-	Approve    ApproveCmd    `cmd:"" help:"Approve a merge proposal and archive the memories it replaces."`
-	Reject     RejectCmd     `cmd:"" help:"Reject a merge proposal; it is not proposed again."`
+	Approve    ApproveCmd    `cmd:"" help:"Approve a proposal (merge or draft)."`
+	Reject     RejectCmd     `cmd:"" help:"Reject a proposal (merge or draft)."`
 	Restore    RestoreCmd    `cmd:"" help:"Bring back an archived memory and never archive it automatically again."`
 	Hook       HookCmd       `cmd:"" help:"Agent harness hooks (read hook JSON on stdin)."`
 	Man        ManCmd        `cmd:"" help:"Print the man page."`

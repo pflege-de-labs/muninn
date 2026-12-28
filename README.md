@@ -248,8 +248,8 @@ muninn approve <id>             # save the draft as a normal memory, which syncs
 muninn reject <id>              # keep title and applicability, delete the body
 ```
 
-`--max-sessions` changes the limit of 10. Distill skips a session that has no end time
-and was active in the last 30 minutes. A resumed session sends only its new part.
+`--max-sessions` changes the limit of 10. Distill skips a session that was active
+in the last 30 minutes and has not ended since that activity. A resumed session sends only its new part.
 
 For each session, the agent gets this text:
 

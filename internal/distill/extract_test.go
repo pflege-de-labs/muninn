@@ -92,6 +92,27 @@ func TestExtractSkipsSidechainAndMeta(t *testing.T) {
 	}
 }
 
+func TestExtractSkipsCompactSummary(t *testing.T) {
+	s, _, _ := extract(t,
+		jsonl(map[string]any{"type": "user", "isCompactSummary": true, "message": map[string]any{"content": "This session is being continued"}}),
+		msg("user", "real"),
+	)
+	if s != "USER: real\n" {
+		t.Errorf("got %q", s)
+	}
+}
+
+func TestExtractSkipsCommandOutput(t *testing.T) {
+	s, _, _ := extract(t,
+		msg("user", "<bash-stdout>secret</bash-stdout>"),
+		msg("user", blocks(text("<bash-stderr>boom</bash-stderr>"), text("<local-command-stdout>out</local-command-stdout>"))),
+		msg("user", "real"),
+	)
+	if s != "USER: real\n" {
+		t.Errorf("got %q", s)
+	}
+}
+
 func TestExtractCut(t *testing.T) {
 	filler := strings.Repeat("ö", 500)
 	for _, count := range []int{205, 1000} {

@@ -58,8 +58,11 @@ func (s *Store) AddDraft(ctx context.Context, d Draft) (out Draft, err error) {
 	return out, nil
 }
 
-// CommitSession stores the drafts and marks the session done together, so a failure never leaves half of it.
-func (s *Store) CommitSession(ctx context.Context, id string, size int64, drafts []Draft) (out []Draft, err error) {
+// ErrSessionChanged means another run committed the session first.
+var ErrSessionChanged = errors.New("session changed during the run")
+
+// CommitSession stores drafts and state together and only for the part read, so overlapping runs never store it twice.
+func (s *Store) CommitSession(ctx context.Context, id string, from int64, readStart time.Time, size int64, drafts []Draft) (out []Draft, err error) {
 	err = s.withTx(ctx, func(tx *sql.Tx) error {
 		for _, d := range drafts {
 			d, err := s.addDraftTx(ctx, tx, d)
@@ -68,13 +71,16 @@ func (s *Store) CommitSession(ctx context.Context, id string, size int64, drafts
 			}
 			out = append(out, d)
 		}
-		res, err := tx.ExecContext(ctx, `UPDATE sessions SET state=?, distilled_size=? WHERE id=?`, SessionDone, size, id)
+		// a session recorded after reading started has more to distill
+		res, err := tx.ExecContext(ctx, `UPDATE sessions SET state=CASE WHEN last_seen>? THEN ? ELSE ? END, distilled_size=?
+			WHERE id=? AND state=? AND distilled_size=?`,
+			readStart.UnixNano(), SessionPending, SessionDone, size, id, SessionPending, from)
 		if err != nil {
 			return err
 		}
 		n, err := res.RowsAffected()
 		if err == nil && n == 0 {
-			return ErrNotFound
+			return ErrSessionChanged
 		}
 		return err
 	})

@@ -140,7 +140,7 @@ func (s *Store) unmergeRejectedTx(ctx context.Context, tx *sql.Tx) error {
 		}
 		ids = append(ids, id)
 	}
-	if err := rows.Close(); err != nil {
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return err
 	}
 	for _, id := range ids {

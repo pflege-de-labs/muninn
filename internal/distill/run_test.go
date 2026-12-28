@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -249,6 +250,32 @@ func TestRunSkipsRunningSession(t *testing.T) {
 	}
 	e.record("running", p, int64(len(session)), true)
 	if rep = e.run("none", Options{}); !slices.Equal(rep.Done, []string{"running"}) {
+		t.Fatalf("report = %+v", rep)
+	}
+}
+
+func TestRunSkipsResumedSession(t *testing.T) {
+	e := newEnv(t)
+	e.session("s1", session, true)
+	now := time.Now()
+	if _, err := e.db.Exec(`UPDATE sessions SET ended_at=?, last_seen=?`,
+		now.Add(-time.Hour).UnixNano(), now.Add(-time.Minute).UnixNano()); err != nil {
+		t.Fatal(err)
+	}
+	if rep := e.run("none", Options{}); len(rep.Done) != 0 {
+		t.Fatalf("report = %+v", rep)
+	}
+}
+
+func TestRunSkipsSessionChangedByAnotherRun(t *testing.T) {
+	e := newEnv(t)
+	e.session("s1", session, true)
+	// stands in for a second run that commits while the agent works
+	if _, err := e.db.Exec(`CREATE TRIGGER t BEFORE INSERT ON drafts BEGIN UPDATE sessions SET distilled_size=1; END`); err != nil {
+		t.Fatal(err)
+	}
+	rep := e.run("lesson", Options{})
+	if len(rep.Drafts) != 0 || len(rep.Done) != 0 || len(rep.Skipped) != 1 || !errors.Is(rep.Skipped[0], store.ErrSessionChanged) || len(e.drafts()) != 0 {
 		t.Fatalf("report = %+v", rep)
 	}
 }

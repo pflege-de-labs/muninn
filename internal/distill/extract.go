@@ -21,6 +21,7 @@ type entry struct {
 	Type      string `json:"type"`
 	IsMeta    bool   `json:"isMeta"`
 	Sidechain bool   `json:"isSidechain"`
+	Compact   bool   `json:"isCompactSummary"`
 	Message   struct {
 		Content json.RawMessage `json:"content"`
 	} `json:"message"`
@@ -64,13 +65,16 @@ func Extract(r io.Reader) (text string, toolCalls int, cut bool, err error) {
 }
 
 func (x *extractor) add(e entry) {
-	if e.IsMeta || e.Sidechain || (e.Type != "user" && e.Type != "assistant") {
+	if e.IsMeta || e.Compact || e.Sidechain || (e.Type != "user" && e.Type != "assistant") {
 		return
 	}
 	label := strings.ToUpper(e.Type)
 	for _, b := range blocksOf(e.Message.Content) {
 		switch {
 		case b.Type == "text":
+			if e.Type == "user" && isCommandOutput(b.Text) {
+				continue
+			}
 			start := x.b.Len()
 			x.line(label, b.Text)
 			if e.Type == "user" && x.promptEnd == 0 {
@@ -89,6 +93,16 @@ func (x *extractor) add(e entry) {
 			x.line("TOOL ERROR", head(strings.Join(parts, "\n"), maxErrorBytes))
 		}
 	}
+}
+
+// isCommandOutput spots !command output, which is as uncapped and sensitive as a tool result.
+func isCommandOutput(s string) bool {
+	for _, p := range []string{"<bash-stdout>", "<bash-stderr>", "<local-command-stdout>"} {
+		if strings.HasPrefix(s, p) {
+			return true
+		}
+	}
+	return false
 }
 
 func (x *extractor) line(label, s string) {

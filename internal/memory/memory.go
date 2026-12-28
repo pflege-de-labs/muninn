@@ -36,7 +36,7 @@ type Source string
 const (
 	SourceAgent Source = "agent"
 	SourceHuman Source = "human"
-	// Reserved for distillation; not produced yet.
+	// ApproveDraft produces it for distilled lessons.
 	SourceDistilled Source = "distilled"
 )
 
