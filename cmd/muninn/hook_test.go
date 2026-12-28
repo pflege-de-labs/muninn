@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/pflege-de-labs/muninn/internal/memory"
 	"github.com/pflege-de-labs/muninn/internal/project"
@@ -240,7 +242,7 @@ func TestHookMentionsProposals(t *testing.T) {
 	addPodman(h)
 	h.run("condense", agentFlag(t))
 	out, _, err := runIO([]string{"hook", "session-start", "--project", "p"}, h.env, strings.NewReader("{}"))
-	if err != nil || !strings.Contains(out, `"muninn review"`) || !strings.Contains(out, "1 merge proposals") {
+	if err != nil || !strings.Contains(out, `"muninn review"`) || !strings.Contains(out, "1 proposals") {
 		t.Fatalf("%q %v", out, err)
 	}
 }
@@ -258,5 +260,151 @@ func TestHooksSilentInsideCondenseAgent(t *testing.T) {
 		if err != nil || out != "" || errOut != "" {
 			t.Fatalf("%s: out=%q stderr=%q err=%v", sub, out, errOut, err)
 		}
+	}
+}
+
+func stopPayload(t *testing.T, id, cwd string) map[string]string {
+	t.Helper()
+	return map[string]string{"session_id": id, "cwd": cwd, "transcript_path": transcript(t, prompt, edit, okRes)}
+}
+
+func pendingSessions(t *testing.T, st *store.Store) []store.Session {
+	t.Helper()
+	s, err := st.PendingSessions(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func rawDB(t *testing.T, h *home, q string, args ...any) {
+	t.Helper()
+	db, err := sql.Open("sqlite", h.dbPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(q, args...); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestHookStopRecordsSession(t *testing.T) {
+	h := newHome(t)
+	st := openDB(t, h)
+	repo := gitRepo(t, "https://github.com/acme/app.git")
+	p := stopPayload(t, "s1", repo)
+	if _, err := hookRun(t, h, "stop", p); err != nil {
+		t.Fatal(err)
+	}
+	s := pendingSessions(t, st)
+	if len(s) != 1 || s[0].ID != "s1" || s[0].Path != p["transcript_path"] || s[0].Project != "github.com/acme/app" || !s[0].EndedAt.IsZero() {
+		t.Fatalf("%+v", s)
+	}
+}
+
+func TestHookSessionEndSetsEnded(t *testing.T) {
+	h := newHome(t)
+	st := openDB(t, h)
+	out, err := hookRun(t, h, "session-end", stopPayload(t, "s1", t.TempDir()))
+	if out != "" || err != nil {
+		t.Fatalf("%q %v", out, err)
+	}
+	if s := pendingSessions(t, st); len(s) != 1 || s[0].EndedAt.IsZero() {
+		t.Fatalf("%+v", s)
+	}
+}
+
+func TestHookRecordNeverCreatesDB(t *testing.T) {
+	h := newHome(t)
+	for _, sub := range []string{"stop", "session-end"} {
+		if _, err := hookRun(t, h, sub, stopPayload(t, "s1", t.TempDir())); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := os.Stat(h.dbPath()); err == nil {
+		t.Fatal("db created")
+	}
+}
+
+func TestHookRecordSkipsMissingIDs(t *testing.T) {
+	h := newHome(t)
+	st := openDB(t, h)
+	b, _ := json.Marshal(stopPayload(t, "", t.TempDir()))
+	out, errOut, err := runIO([]string{"hook", "stop"}, h.env, strings.NewReader(string(b)))
+	if err != nil || errOut != "" || !strings.Contains(out, `"block"`) {
+		t.Fatalf("out=%q stderr=%q err=%v", out, errOut, err)
+	}
+	if _, err := hookRun(t, h, "session-end", map[string]string{"session_id": "s1"}); err != nil {
+		t.Fatal(err)
+	}
+	if s := pendingSessions(t, st); len(s) != 0 {
+		t.Fatalf("%+v", s)
+	}
+}
+
+func TestHookStopRemindsWhenRecordFails(t *testing.T) {
+	h := newHome(t)
+	openDB(t, h)
+	rawDB(t, h, `CREATE TRIGGER boom BEFORE INSERT ON sessions BEGIN SELECT RAISE(ABORT, 'boom'); END`)
+	b, _ := json.Marshal(stopPayload(t, "s1", t.TempDir()))
+	out, errOut, err := runIO([]string{"hook", "stop"}, h.env, strings.NewReader(string(b)))
+	if err != nil || !strings.HasPrefix(errOut, "muninn hook:") || !strings.Contains(errOut, "boom") || !strings.Contains(out, `"block"`) {
+		t.Fatalf("out=%q stderr=%q err=%v", out, errOut, err)
+	}
+}
+
+func TestHookSessionStartBacklog(t *testing.T) {
+	h := newHome(t)
+	st := openDB(t, h)
+	for _, id := range []string{"s1", "s2"} {
+		if err := st.RecordSession(context.Background(), id, "/t", "", 1, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const wait = `2 sessions wait for distilling: tell the user to run "muninn distill".`
+	for days, want := range map[int]string{
+		20: wait + "\n",
+		25: wait + " The oldest one is deleted by Claude Code in 5 days.\n",
+		40: wait + " The oldest one is deleted by Claude Code in 0 days.\n",
+	} {
+		first := time.Now().Add(-time.Duration(days)*24*time.Hour - time.Hour)
+		rawDB(t, h, `UPDATE sessions SET first_seen=? WHERE id='s1'`, first.UnixNano())
+		out, err := hookRun(t, h, "session-start", map[string]string{"cwd": t.TempDir()})
+		if err != nil || !strings.Contains(out, want) {
+			t.Errorf("%d days: want %q in %q %v", days, want, out, err)
+		}
+	}
+}
+
+func TestHookSessionStartCountsDrafts(t *testing.T) {
+	h := newHome(t)
+	addPodman(h)
+	h.run("condense", agentFlag(t))
+	st := openDB(t, h)
+	for _, proj := range []string{"p", "other"} {
+		if _, err := st.AddDraft(context.Background(), store.Draft{SessionID: "s", Project: proj, Title: "t", Body: "b", Applicability: "a", Kind: memory.KindGotcha}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, _, err := runIO([]string{"hook", "session-start", "--project", "p"}, h.env, strings.NewReader("{}"))
+	if err != nil || !strings.Contains(out, `2 proposals wait for the user's review: tell the user to run "muninn review".`) {
+		t.Fatalf("%q %v", out, err)
+	}
+}
+
+func TestHookSilentInCondenseAgent(t *testing.T) {
+	h := newHome(t)
+	st := openDB(t, h)
+	h.env["MUNINN_CONDENSE_AGENT"] = "1"
+	for _, sub := range []string{"stop", "session-end"} {
+		b, _ := json.Marshal(stopPayload(t, "s1", t.TempDir()))
+		out, errOut, err := runIO([]string{"hook", sub}, h.env, strings.NewReader(string(b)))
+		if err != nil || out != "" || errOut != "" {
+			t.Fatalf("%s: out=%q stderr=%q err=%v", sub, out, errOut, err)
+		}
+	}
+	if s := pendingSessions(t, st); len(s) != 0 {
+		t.Fatalf("%+v", s)
 	}
 }

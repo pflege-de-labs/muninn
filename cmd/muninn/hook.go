@@ -8,7 +8,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/pflege-de-labs/muninn/internal/memory"
 	"github.com/pflege-de-labs/muninn/internal/project"
@@ -18,13 +20,16 @@ import (
 type HookCmd struct {
 	SessionStart HookSessionStartCmd `cmd:"" name:"session-start" help:"Print relevant memories as session context."`
 	Stop         HookStopCmd         `cmd:"" help:"Remind the agent to save a lesson after a turn that changed files or failed."`
+	SessionEnd   HookSessionEndCmd   `cmd:"" name:"session-end" help:"Record that the session ended, for muninn distill."`
 }
 
 type HookSessionStartCmd struct{}
 type HookStopCmd struct{}
+type HookSessionEndCmd struct{}
 
 type hookPayload struct {
 	CWD            string `json:"cwd"`
+	SessionID      string `json:"session_id"`
 	TranscriptPath string `json:"transcript_path"`
 	StopHookActive bool   `json:"stop_hook_active"`
 }
@@ -43,6 +48,46 @@ func readPayload(r *rt) (p hookPayload, err error) {
 		return p, err
 	}
 	return p, json.Unmarshal(b, &p)
+}
+
+func hookProject(g *Globals, r *rt, p hookPayload) string {
+	if g.Project != "" {
+		return g.Project
+	}
+	cwd := p.CWD
+	if cwd == "" {
+		cwd, _ = os.Getwd()
+	}
+	return project.Detect(r.ctx, cwd)
+}
+
+// recordSession notes the transcript for muninn distill; it never creates the database.
+func recordSession(g *Globals, r *rt, p hookPayload, ended bool) error {
+	if p.SessionID == "" || p.TranscriptPath == "" {
+		return nil
+	}
+	dbPath := filepath.Join(g.DataDir, "muninn.db")
+	if _, err := os.Stat(dbPath); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	st, err := store.Open(dbPath)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	known, err := st.HasSession(r.ctx, p.SessionID)
+	if err != nil {
+		return err
+	}
+	var proj string
+	if !known { // the project is set on insert only, so skip the git calls later
+		proj = hookProject(g, r, p)
+	}
+	var size int64
+	if fi, err := os.Stat(p.TranscriptPath); err == nil {
+		size = fi.Size()
+	}
+	return st.RecordSession(r.ctx, p.SessionID, p.TranscriptPath, proj, size, ended)
 }
 
 const (
@@ -75,14 +120,7 @@ func (c *HookSessionStartCmd) run(g *Globals, r *rt) error {
 	if _, err := os.Stat(dbPath); errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
-	proj := g.Project
-	if proj == "" {
-		cwd := p.CWD
-		if cwd == "" {
-			cwd, _ = os.Getwd()
-		}
-		proj = project.Detect(r.ctx, cwd)
-	}
+	proj := hookProject(g, r, p)
 	scopes := []string{""}
 	if proj != "" {
 		scopes = []string{proj, ""}
@@ -104,7 +142,21 @@ func (c *HookSessionStartCmd) run(g *Globals, r *rt) error {
 	if err != nil {
 		return err
 	}
-	if len(ms) == 0 && len(conflicts) == 0 && len(cands) == 0 {
+	drafts, err := st.Drafts(r.ctx, store.DraftPending)
+	if err != nil {
+		return err
+	}
+	proposals := len(cands)
+	for _, d := range drafts {
+		if slices.Contains(scopes, d.Project) {
+			proposals++
+		}
+	}
+	waiting, oldest, err := st.SessionBacklog(r.ctx)
+	if err != nil {
+		return err
+	}
+	if len(ms) == 0 && len(conflicts) == 0 && proposals == 0 && waiting == 0 {
 		return nil
 	}
 	more := len(ms) > hookMaxMemList
@@ -123,7 +175,7 @@ func (c *HookSessionStartCmd) run(g *Globals, r *rt) error {
 			app = append(app[:hookMaxApplies], '…')
 		}
 		l := fmt.Sprintf("- %s [%s, %s] %s (applies: %s)\n", oneLine(m.ID), m.Kind, scope, oneLine(m.Title), string(app))
-		if b.Len()+len(l) > hookMaxBytes-300 { // reserve room for the trailer lines
+		if b.Len()+len(l) > hookMaxBytes-500 { // reserve room for the trailer lines
 			fmt.Fprintf(&b, "- … %d more not shown; use memory_search.\n", len(ms)-i)
 			more = false
 			break
@@ -136,8 +188,16 @@ func (c *HookSessionStartCmd) run(g *Globals, r *rt) error {
 	if len(conflicts) > 0 {
 		fmt.Fprintf(&b, "%d open conflict copies need the user's review: tell the user to run \"muninn list --conflicts\".\n", len(conflicts))
 	}
-	if len(cands) > 0 {
-		fmt.Fprintf(&b, "%d merge proposals wait for the user's review: tell the user to run \"muninn review\".\n", len(cands))
+	if proposals > 0 {
+		fmt.Fprintf(&b, "%d proposals wait for the user's review: tell the user to run \"muninn review\".\n", proposals)
+	}
+	if waiting > 0 {
+		fmt.Fprintf(&b, "%d sessions wait for distilling: tell the user to run \"muninn distill\".", waiting)
+		const day = 24 * time.Hour
+		if age := time.Since(oldest); age > time.Duration(g.TranscriptDays-7)*day {
+			fmt.Fprintf(&b, " The oldest one is deleted by Claude Code in %d days.", max(g.TranscriptDays-int(age/day), 0))
+		}
+		b.WriteString("\n")
 	}
 	b.WriteString("</muninn-memories>\n")
 	_, err = io.WriteString(r.out, b.String())
@@ -150,13 +210,17 @@ func (c *HookStopCmd) Run(g *Globals, r *rt) error {
 	if inCondenseAgent(r) {
 		return nil
 	}
-	return failOpen(r, c.run(r))
+	return failOpen(r, c.run(g, r))
 }
 
-func (c *HookStopCmd) run(r *rt) error {
+func (c *HookStopCmd) run(g *Globals, r *rt) error {
 	p, err := readPayload(r)
-	if err != nil || p.StopHookActive {
+	if err != nil {
 		return err
+	}
+	_ = failOpen(r, recordSession(g, r, p, false)) // a failed record must not drop the reminder
+	if p.StopHookActive {
+		return nil
 	}
 	edited, failed, saved, err := lastTurn(p.TranscriptPath)
 	if err != nil {
@@ -166,6 +230,17 @@ func (c *HookStopCmd) run(r *rt) error {
 		return json.NewEncoder(r.out).Encode(map[string]string{"decision": "block", "reason": stopReason})
 	}
 	return nil
+}
+
+func (c *HookSessionEndCmd) Run(g *Globals, r *rt) error {
+	if inCondenseAgent(r) {
+		return nil
+	}
+	p, err := readPayload(r)
+	if err == nil {
+		err = recordSession(g, r, p, true)
+	}
+	return failOpen(r, err)
 }
 
 type tEntry struct {

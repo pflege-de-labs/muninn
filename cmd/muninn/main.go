@@ -22,17 +22,18 @@ import (
 var version = "dev"
 
 type Globals struct {
-	Config        kong.ConfigFlag  `help:"Config file."`
-	Project       string           `help:"Override project id."`
-	Remote        string           `help:"s3://bucket/prefix or file:///path; empty = local only."`
-	S3            remote.S3Config  `embed:"" prefix:"s3-"`
-	SyncInterval  time.Duration    `default:"5m" help:"Background sync interval in mcp."`
-	ArchiveAfter  time.Duration    `default:"4320h" help:"Archive memories not recalled for this long (muninn condense)."`
-	CondenseAgent string           `help:"Command that condenses memories (stdin: prompt and JSON, stdout: JSON). Sends memories wherever that command sends them."`
-	DataDir       string           `default:"${data_dir}" hidden:""`
-	KeyFile       string           `default:"${key_file}" hidden:""`
-	JSON          bool             `help:"JSON output for read commands."`
-	Version       kong.VersionFlag `help:"Print version."`
+	Config         kong.ConfigFlag  `help:"Config file."`
+	Project        string           `help:"Override project id."`
+	Remote         string           `help:"s3://bucket/prefix or file:///path; empty = local only."`
+	S3             remote.S3Config  `embed:"" prefix:"s3-"`
+	SyncInterval   time.Duration    `default:"5m" help:"Background sync interval in mcp."`
+	ArchiveAfter   time.Duration    `default:"4320h" help:"Archive memories not recalled for this long (muninn condense)."`
+	CondenseAgent  string           `help:"Command that condenses memories (stdin: prompt and JSON, stdout: JSON). Sends memories wherever that command sends them."`
+	TranscriptDays int              `default:"30" help:"Days until Claude Code deletes a transcript (its cleanupPeriodDays)."`
+	DataDir        string           `default:"${data_dir}" hidden:""`
+	KeyFile        string           `default:"${key_file}" hidden:""`
+	JSON           bool             `help:"JSON output for read commands."`
+	Version        kong.VersionFlag `help:"Print version."`
 }
 
 type CLI struct {
