@@ -25,7 +25,7 @@ func (c *DistillCmd) Run(g *Globals, r *rt) error {
 	// the report covers what was committed before an error, so print it first
 	for _, d := range rep.Drafts {
 		if c.DryRun {
-			fmt.Fprintf(r.out, "would create draft: %s\n", plain(d.Title))
+			printDraft(r.out, d, "")
 		} else {
 			fmt.Fprintf(r.out, "draft %s  %s\n", d.ID, plain(d.Title))
 		}

@@ -64,7 +64,8 @@ func TestDistillCreatesDraft(t *testing.T) {
 func TestDistillDryRunDraft(t *testing.T) {
 	h := newHome(t)
 	endedSession(t, h, "s1")
-	if out := h.run("distill", "--dry-run", distillFlag(t)); !strings.Contains(out, "would create draft: Distilled lesson") {
+	if out := h.run("distill", "--dry-run", distillFlag(t)); !strings.Contains(out, "would create  gotcha") ||
+		!strings.Contains(out, "Distilled lesson  [") || !strings.Contains(out, "    applies: a\n    b\n") {
 		t.Fatal(out)
 	}
 	if rev := h.run("review"); !strings.Contains(rev, "no proposals") {
@@ -115,6 +116,21 @@ func TestDistillReportsSkipped(t *testing.T) {
 	h := newHome(t)
 	endedSession(t, h, "s1")
 	if out := h.run("distill", "--condense-agent=false"); !strings.Contains(out, "skipped: session s1") {
+		t.Fatal(out)
+	}
+}
+
+func TestDistillReportsCut(t *testing.T) {
+	h := newHome(t)
+	f, err := os.OpenFile(endedSession(t, h, "s1"), os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if _, err := f.WriteString(`{"type":"user","message":{"content":"` + strings.Repeat("x", 201<<10) + `"}}` + "\n"); err != nil {
+		t.Fatal(err)
+	}
+	if out := h.run("distill", distillFlag(t)); !strings.Contains(out, "cut session s1") {
 		t.Fatal(out)
 	}
 }

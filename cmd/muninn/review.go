@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 
 	"github.com/pflege-de-labs/muninn/internal/memory"
@@ -53,17 +54,28 @@ func (c *ReviewCmd) Run(g *Globals, r *rt) error {
 		case !errors.Is(err, store.ErrNotFound):
 			return err
 		}
-		fmt.Fprintln(r.out, line(memory.Memory{ID: d.ID, Kind: d.Kind, Title: d.Title, Project: d.Project}))
-		fmt.Fprintf(r.out, "    from session %s\n", from)
-		// show cannot read drafts, so every field approve stores is printed here
-		fmt.Fprintf(r.out, "    applies: %s\n", plain(d.Applicability))
-		if len(d.Tags) > 0 {
-			fmt.Fprintf(r.out, "    tags: %s\n", plain(strings.Join(d.Tags, ", ")))
-		}
-		fmt.Fprintf(r.out, "    %s\n", strings.ReplaceAll(plainText(d.Body), "\n", "\n    "))
+		printDraft(r.out, d, from)
 	}
 	fmt.Fprintln(r.out, "approve with: muninn approve <id>, reject with: muninn reject <id>")
 	return nil
+}
+
+// printDraft prints every field approve stores; from is empty for an unsaved draft.
+func printDraft(w io.Writer, d store.Draft, from string) {
+	id := d.ID
+	if id == "" {
+		id = "would create"
+	}
+	fmt.Fprintln(w, line(memory.Memory{ID: id, Kind: d.Kind, Title: d.Title, Project: d.Project}))
+	if from != "" {
+		fmt.Fprintf(w, "    from session %s\n", from)
+	}
+	fmt.Fprintf(w, "    applies: %s\n", plain(d.Applicability))
+	if len(d.Tags) > 0 {
+		fmt.Fprintf(w, "    tags: %s\n", plain(strings.Join(d.Tags, ", ")))
+	}
+	// show cannot read drafts, so the body is printed here
+	fmt.Fprintf(w, "    %s\n", strings.ReplaceAll(plainText(d.Body), "\n", "\n    "))
 }
 
 // isDraft picks between the draft and the merge proposal path of approve and reject.
