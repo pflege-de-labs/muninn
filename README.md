@@ -95,7 +95,8 @@ its end time.
 
 The hooks use the local database only and never fail the session. Memories pulled by
 `muninn mcp`'s startup sync show up from the next session. Each stop reminder costs one
-extra agent turn; drop the Stop hook if that is too much.
+extra agent turn. If that is too much, drop the Stop hook. Without it, only SessionEnd
+records sessions for distilling, so some sessions can be missed.
 
 ## CLI
 
@@ -267,7 +268,7 @@ the Anthropic API. A transcript can hold secrets that you typed or that a tool p
 A short tool call summary can hold part of a file. `--dry-run` also sends the text.
 
 Drafts stay on this machine and never sync. Only an approved draft becomes a memory that syncs. Distill itself does
-not sync. A rejected draft stops muninn from proposing the same lesson again.
+not sync. Muninn tells the agent about rejected drafts, so that it can skip the same lesson.
 
 The session-start hook reports the sessions that wait, counted over all projects. Claude
 Code deletes transcripts after `cleanupPeriodDays`, and muninn keeps only their path. Set
