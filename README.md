@@ -66,7 +66,8 @@ The server exposes these tools: `memory_search`, `memory_get`, `memory_save`,
 `memory_update`, `memory_delete` and `memory_topics`. It also has the prompt `okf_contribute`
 (see [Sharing lessons with an OKF bundle](#sharing-lessons-with-an-okf-bundle)). The project is
 the normalized `origin` URL of the git repo in the
-working directory; outside a repo only global memories are used.
+working directory. Outside a repo, search and save use only global memories. `memory_topics`
+and `memory_get` read all projects.
 
 ## Agent hooks
 
@@ -303,22 +304,30 @@ topics by the number of memories, then projects, then time span. `--limit` sets 
 of topics (default 20), and `--json` prints JSON. By default, muninn leaves out memories
 with any `okf:` tag. You can also share a single memory by its id.
 
+Memories in a merge proposal that waits for `muninn review` do not show in topics until you
+approve or reject the proposal.
+
 ### Contribute
 
 1. Open an agent session in a checkout of the bundle repository.
 2. Start the `okf_contribute` prompt. In Claude Code, type `/mcp__muninn__okf_contribute`.
-   The optional `memories` argument takes memory ids or a topic label.
+   The optional `memories` argument takes memory ids separated by commas without spaces,
+   or one topic label.
 3. Review the diff and the pull request description before you agree to the push.
 
 If your agent has no MCP prompts, give it these steps:
 
 1. Read `AGENTS.md`. If an OKF manifest exists, read it too. If there is no `AGENTS.md`, stop.
-2. Get each memory with `memory_get`. For a topic, call `memory_topics` first.
+2. Get each memory with `memory_get`. Pass memory ids separated by commas without spaces,
+   or one topic label. For a topic, first call `memory_topics` with `repo` set to the
+   `<owner>/<repo>` of the checkout. If the label is missing, try again with a higher
+   `limit` or with `all`.
 3. Search the bundle. For each memory, decide: new concept, update to a named concept, or
    skip. In a generated documentation bundle, write an annotation in the folder that
    `AGENTS.md` names, and link the concept that it refines. Never edit a generated file.
 4. Use the language and types of the repository. A new concept gets `status: draft` and no
-   `verified` entry. An update keeps both entries.
+   `verified` entry. An update keeps the `status` and `verified`
+   entries.
 5. Remove private context and everything that `AGENTS.md` excludes. Never copy memory ids
    or memory text.
 6. Record the provenance:
@@ -335,8 +344,9 @@ If your agent has no MCP prompts, give it these steps:
    the concept path and the reason. Do not include memory text or memory ids.
 10. After the pull request is open, tag each memory with `memory_update`. The tag is
     `okf:<owner>/<repo>/<concept path without .md>`. A skip because a concept already covers
-    the memory gets the tag of that concept. `memory_update` replaces all tags, so send the
-    old tags plus the new one.
+    the memory gets the tag of that concept. A skip because of step 5 or an `AGENTS.md`
+    exclusion gets no tag. `memory_update` replaces all tags, so send the old tags plus the
+    new one.
 
 If `AGENTS.md` or the manifest conflicts with these steps, the repository wins. Steps 5
 and 8 always apply. If the repository requires something that the agent cannot provide,
@@ -346,8 +356,10 @@ the agent must stop and tell the user.
 
 The tag `okf:<owner>/<repo>/<concept path without .md>` records that you offered a memory
 for that concept, for example `okf:pflege-de/curaducks-brain/engineering/branch-naming`.
-It syncs like every memory change. muninn does not offer a tagged memory again. This also applies
-to a lesson that the reviewers rejected. To offer it again, remove the tag with `muninn edit <id>`.
+It syncs like every memory change. By default, muninn does not offer a tagged memory again.
+With `--repo` for the same repository, muninn also leaves it out. `--repo` for a different
+repository and `--all` show it. The default also applies to a lesson that the reviewers
+rejected. To offer it again, remove the tag with `muninn edit <id>`.
 
 A memory that was skipped because of privacy or `AGENTS.md` exclusions gets no tag, so
 `muninn topics` shows it again.

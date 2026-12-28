@@ -32,7 +32,7 @@ each offered memory with `okf:<owner>/<repo>/<concept path without .md>`.
 * Good: muninn makes no GitHub API calls and holds no GitHub token.
 * Good: each repository keeps its own rules, tools and checks.
 * Good: the `okf:` tag records contributions, and it syncs like every memory change.
-* Good: memory text already reaches the agent through the MCP tools of muninn, so no new party gets it.
+* Good: memory text already reaches the agent through the MCP tools of muninn, so no new party gets it until the user approves a pull request.
 * Bad: results depend on the session and vary between sessions.
 * Bad: a contribution needs an interactive session.
 * Bad: only the guide tells the agent to remove private context and to set tags. muninn cannot enforce it.
