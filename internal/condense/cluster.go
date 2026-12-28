@@ -23,6 +23,9 @@ func init() {
 	}
 }
 
+// IsStopword lets topic labels skip the same words.
+func IsStopword(w string) bool { return stopwords[w] }
+
 // signature changes when any member changes, so an edited cluster is proposed again.
 func signature(cl []memory.Memory) string {
 	s := make([]string, len(cl))
@@ -66,7 +69,7 @@ func Clusters(ctx context.Context, st *store.Store, max int) ([][]memory.Memory,
 		if assigned[m.ID] || pending[m.ID] {
 			continue
 		}
-		hits, err := related(ctx, st, m, func(id string) bool { return assigned[id] || pending[id] })
+		hits, err := Related(ctx, st, m, false, func(id string) bool { return assigned[id] || pending[id] }, clusterSize-1)
 		if err != nil {
 			return nil, err
 		}
@@ -90,10 +93,16 @@ func Clusters(ctx context.Context, st *store.Store, max int) ([][]memory.Memory,
 	return out, nil
 }
 
-// related ranks same-project memories by how many of m's distinct title and tag words match them (needs 2+); matches come from title, tags and body.
+// Related ranks memories (same project unless crossProject) by how many of m's distinct title and tag words match them (needs 2+); matches come from title, tags and body.
 // Search ANDs all words and only falls back to OR when nothing matches, so a full title finds just itself.
-func related(ctx context.Context, st *store.Store, m memory.Memory, skip func(string) bool) ([]memory.Memory, error) {
-	words := strings.FieldsFunc(strings.ToLower(m.Title+" "+strings.Join(m.Tags, " ")), func(r rune) bool {
+func Related(ctx context.Context, st *store.Store, m memory.Memory, crossProject bool, skip func(id string) bool, max int) ([]memory.Memory, error) {
+	projects := []string{m.Project}
+	if crossProject {
+		projects = nil
+	}
+	// okf tags name a repo, so their words would relate everything offered to it
+	tags := slices.DeleteFunc(slices.Clone(m.Tags), func(t string) bool { return strings.HasPrefix(t, memory.OKFTagPrefix) })
+	words := strings.FieldsFunc(strings.ToLower(m.Title+" "+strings.Join(tags, " ")), func(r rune) bool {
 		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
 	})
 	slices.Sort(words)
@@ -105,12 +114,12 @@ func related(ctx context.Context, st *store.Store, m memory.Memory, skip func(st
 			continue
 		}
 		// shortcut: one search per word with Search's 50-hit cap, a common word can miss rows, switch to a token index if clusters look wrong
-		hits, err := st.Search(ctx, store.SearchQuery{Text: w, Projects: []string{m.Project}, Limit: 50})
+		hits, err := st.Search(ctx, store.SearchQuery{Text: w, Projects: projects, Limit: 50})
 		if err != nil {
 			return nil, err
 		}
 		for _, h := range hits {
-			if h.Project == m.Project && h.ID != m.ID && !skip(h.ID) {
+			if (crossProject || h.Project == m.Project) && h.ID != m.ID && !skip(h.ID) {
 				score[h.ID]++
 				byID[h.ID] = h.Memory
 			}
@@ -128,5 +137,5 @@ func related(ctx context.Context, st *store.Store, m memory.Memory, skip func(st
 		}
 		return strings.Compare(a.ID, b.ID)
 	})
-	return out[:min(len(out), clusterSize-1)], nil
+	return out[:min(len(out), max)], nil
 }
