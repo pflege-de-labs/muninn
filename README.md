@@ -62,8 +62,10 @@ codex mcp add muninn -- muninn mcp                   # Codex
 
 Cursor: add `{"mcpServers":{"muninn":{"command":"muninn","args":["mcp"]}}}` to `~/.cursor/mcp.json`.
 
-The server exposes `memory_search`, `memory_get`, `memory_save`, `memory_update` and
-`memory_delete`. The project is the normalized `origin` URL of the git repo in the
+The server exposes these tools: `memory_search`, `memory_get`, `memory_save`,
+`memory_update`, `memory_delete` and `memory_topics`. It also has the prompt `okf_contribute`
+(see [Sharing lessons with an OKF bundle](#sharing-lessons-with-an-okf-bundle)). The project is
+the normalized `origin` URL of the git repo in the
 working directory; outside a repo only global memories are used.
 
 ## Agent hooks
@@ -110,6 +112,7 @@ records sessions for distilling, so some sessions can be missed.
 | `muninn sync` | Pull then push |
 | `muninn condense [--dry-run] [--max-clusters]` | Sync, archive memories nobody recalled for `archive-after`, propose merges with the `condense-agent`, then sync again |
 | `muninn distill [--dry-run] [--max-sessions]` | Draft lessons from recorded sessions with the `condense-agent` (see Distilling sessions) |
+| `muninn topics [--limit] [--all] [--repo]` | Group related memories across projects (see Sharing lessons with an OKF bundle) |
 | `muninn review` | List proposals: merges with the memories they replace, and drafts from sessions |
 | `muninn approve <id>` / `reject <id>` | Accept or reject a proposal. An approved merge also archives what it replaces |
 | `muninn restore <id>` | Bring an archived memory back and keep it |
@@ -218,6 +221,8 @@ muninn approve <id>    # approve the proposal and archive the memories it replac
 muninn reject <id>     # keep a record, so muninn does not propose the same merge again
 ```
 
+A merged memory keeps all `okf:` tags of the memories it replaces (see Sharing lessons with an OKF bundle).
+
 `muninn approve` archives the replaced memories with the reason `merged into <id>`. It refuses if one of them changed after the proposal. The session-start hook tells the agent when proposals wait for review.
 
 If one machine approves a proposal and another rejects it before they sync, the later decision wins. The other decision shows as a conflict. If the reject wins, the next sync brings the replaced memories back.
@@ -275,6 +280,82 @@ Code deletes transcripts after `cleanupPeriodDays`, and muninn keeps only their 
 `transcript-days` to the same number (default 30). In the last 7 days, the hook also says
 how many days the oldest session has left. See
 [ADR 0008](docs/adr/0008-hooks-record-sessions-for-distilling.md).
+
+## Sharing lessons with an OKF bundle
+
+You can offer memories to an [Open Knowledge Format](https://github.com/GoogleCloudPlatform/knowledge-catalog/blob/main/okf/SPEC.md)
+(OKF) bundle, a GitHub repository of knowledge files that other people and agents read.
+An agent session opens a pull request, and the reviewers of the bundle decide. muninn
+makes no GitHub API calls and holds no GitHub token. The target repository must have an
+`AGENTS.md` file, which holds its rules for agents. See
+[ADR 0009](docs/adr/0009-contribute-to-okf-in-an-agent-session.md).
+
+### Find what to share
+
+```sh
+muninn topics                              # groups of related memories, largest first
+muninn topics --repo <owner>/<repo>        # leave out only what you offered to this repository
+muninn topics --all                        # include offered memories and show their okf tags
+```
+
+A topic is a group of two or more related approved memories from any project. muninn ranks
+topics by the number of memories, then projects, then time span. `--limit` sets the number
+of topics (default 20), and `--json` prints JSON. By default, muninn leaves out memories
+with any `okf:` tag. You can also share a single memory by its id.
+
+### Contribute
+
+1. Open an agent session in a checkout of the bundle repository.
+2. Start the `okf_contribute` prompt. In Claude Code, type `/mcp__muninn__okf_contribute`.
+   The optional `memories` argument takes memory ids or a topic label.
+3. Review the diff and the pull request description before you agree to the push.
+
+If your agent has no MCP prompts, give it these steps:
+
+1. Read `AGENTS.md`. If an OKF manifest exists, read it too. If there is no `AGENTS.md`, stop.
+2. Get each memory with `memory_get`. For a topic, call `memory_topics` first.
+3. Search the bundle. For each memory, decide: new concept, update to a named concept, or
+   skip. In a generated documentation bundle, write an annotation in the folder that
+   `AGENTS.md` names, and link the concept that it refines. Never edit a generated file.
+4. Use the language and types of the repository. A new concept gets `status: draft` and no
+   `verified` entry. An update keeps both entries.
+5. Remove private context and everything that `AGENTS.md` excludes. Never copy memory ids
+   or memory text.
+6. Record the provenance:
+   - Add each public URL from a memory to `sources`.
+   - Add one scope entry for the memories of the concept. It has
+     `resource: "<N> muninn lessons from <M> projects, <YYYY-MM> to <YYYY-MM>"`,
+     `author: human:<GitHub login>` and `usage_count: <N>`.
+   - If your scope entry exists, update it.
+   - Set `generated: { by: muninn/<agent and model>, at: <now> }`.
+7. Run the validation of the repository.
+8. Show the user the diff and the pull request description. Push and open the pull request
+   only after the user agrees. Follow the branch and review rules of the repository.
+9. In the description, write one line for each memory: a paraphrased title, the decision,
+   the concept path and the reason. Do not include memory text or memory ids.
+10. After the pull request is open, tag each memory with `memory_update`. A skip because a
+    concept already covers the memory gets the tag of that concept. `memory_update`
+    replaces all tags, so send the old tags plus the new one.
+
+If `AGENTS.md` or the manifest conflicts with these steps, the repository wins. Steps 5
+and 8 always apply. If the repository requires something that the agent cannot provide,
+the agent must stop and tell the user.
+
+### The `okf:` tag
+
+The tag `okf:<owner>/<repo>/<concept path without .md>` records that you offered a memory
+for that concept, for example `okf:pflege-de/curaducks-brain/engineering/branch-naming`.
+It syncs like every memory change. muninn does not offer a tagged memory again. This also applies
+to a lesson that the reviewers rejected. To offer it again, remove the tag with `muninn edit <id>`.
+
+A memory that was skipped because of privacy or `AGENTS.md` exclusions gets no tag, so
+`muninn topics` shows it again.
+
+### Privacy
+
+Memory text reaches the agent session through the MCP tools, as always. A hosted model
+therefore receives it. Nothing goes to the bundle repository except in a pull request that
+you reviewed.
 
 ## Security and known limits
 
