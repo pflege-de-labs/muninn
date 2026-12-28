@@ -51,10 +51,13 @@ func TestDistillCreatesDraft(t *testing.T) {
 		t.Fatal(out)
 	}
 	rev := h.run("review")
-	for _, want := range []string{"Distilled lesson  [", "    from session " + day + "\n", "    b\n", "muninn approve <id>"} {
+	for _, want := range []string{"Distilled lesson  [", "    from session " + day + "\n", "    applies: a\n    b\n", "muninn approve <id>"} {
 		if !strings.Contains(rev, want) {
 			t.Errorf("missing %q in\n%s", want, rev)
 		}
+	}
+	if strings.Contains(rev, "tags:") {
+		t.Errorf("empty tags printed:\n%s", rev)
 	}
 }
 
@@ -120,11 +123,11 @@ func TestReviewDraftIsPlainAndSessionMayBeGone(t *testing.T) {
 	h := newHome(t)
 	st := openDB(t, h)
 	if _, err := st.AddDraft(context.Background(), store.Draft{SessionID: "nope", Title: "t\x1b[2J", Body: "one\ntwo\x1b[31m",
-		Applicability: "a", Kind: memory.KindGotcha}); err != nil {
+		Applicability: "a\x07", Tags: []string{"x", "y\x1b"}, Kind: memory.KindGotcha}); err != nil {
 		t.Fatal(err)
 	}
 	rev := h.run("review")
-	if strings.Contains(rev, "\x1b") || !strings.Contains(rev, "    from session unknown\n") || !strings.Contains(rev, "    one\n    two [31m\n") {
+	if strings.ContainsAny(rev, "\x1b\x07") || !strings.Contains(rev, "    applies: a \n    tags: x, y \n") || !strings.Contains(rev, "    from session unknown\n") || !strings.Contains(rev, "    one\n    two [31m\n") {
 		t.Fatalf("%q", rev)
 	}
 }

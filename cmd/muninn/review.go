@@ -55,7 +55,11 @@ func (c *ReviewCmd) Run(g *Globals, r *rt) error {
 		}
 		fmt.Fprintln(r.out, line(memory.Memory{ID: d.ID, Kind: d.Kind, Title: d.Title, Project: d.Project}))
 		fmt.Fprintf(r.out, "    from session %s\n", from)
-		// show cannot read drafts, so the body is printed here
+		// show cannot read drafts, so every field approve stores is printed here
+		fmt.Fprintf(r.out, "    applies: %s\n", plain(d.Applicability))
+		if len(d.Tags) > 0 {
+			fmt.Fprintf(r.out, "    tags: %s\n", plain(strings.Join(d.Tags, ", ")))
+		}
 		fmt.Fprintf(r.out, "    %s\n", strings.ReplaceAll(plainText(d.Body), "\n", "\n    "))
 	}
 	fmt.Fprintln(r.out, "approve with: muninn approve <id>, reject with: muninn reject <id>")
