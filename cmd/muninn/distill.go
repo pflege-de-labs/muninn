@@ -39,6 +39,9 @@ func (c *DistillCmd) Run(g *Globals, r *rt) error {
 	for _, e := range rep.Skipped {
 		fmt.Fprintf(r.out, "skipped: %s\n", plain(e.Error()))
 	}
+	if rep.Running > 0 {
+		fmt.Fprintf(r.out, "running sessions skipped: %d (distilled once they end or idle for 30 minutes)\n", rep.Running)
+	}
 	if err != nil {
 		return err
 	}
